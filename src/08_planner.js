@@ -291,7 +291,7 @@ function cutTechOf(ov, k) {
 J.plan = (project, audio) => {
   const st = J.resolveStyle(project);
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
-  const parsed = J.parseLyrics(project.lyrics);
+  const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
   const title = project.title || parsed.meta.ti || '';
   const artist = project.artist || parsed.meta.ar || '';
   const tm = J.computeTiming(project, parsed, audio);
@@ -306,6 +306,9 @@ J.plan = (project, audio) => {
   // then the 追加分 / 和風 switches decide what random picks may use (a per-line override still works)
   const en = {};
   for (const g of J.GROUP_KEYS) { en[g] = {}; const src = (project.enabled || {})[g] || {}; for (const k of J.order(g)) en[g][k] = src[k] !== false && (!J.randomOk || J.randomOk(project, g, k)); }
+  // 八咫スタイル（safe）: 点滅・反転・フラッシュ系を使わない（フォーク独自）
+  if (st && st.safe && J.SAFE_OFF) for (const g of J.GROUP_KEYS) for (const k of J.SAFE_OFF) if (k in en[g]) en[g][k] = false;
+  if (st && st.safe && J.SAFE_TRANS && en.trans) for (const k of Object.keys(en.trans)) if (!J.SAFE_TRANS.includes(k)) en.trans[k] = false;
   // 中央を空ける (キャラクター用): every cut is laid out in a side band — left / right on wide frames, top / bottom on tall
   // ones — alternating line by line; the centre keeps only the full-frame background and screen effects
   const zones = project.centerFree ? J.sideZones(W, H, project.centerDir) : null;
@@ -327,7 +330,7 @@ J.plan = (project, audio) => {
   if (J.setTypeset) J.setTypeset(plan.typeset);
   const beats = plan.beats;
   const snap = (t) => {
-    if (!beats.length || !(project.timing && project.timing.snap)) return t;
+    if (!beats.length || !(project.timing && project.timing.snap) || (st && st.dialogue)) return t;   // 八咫スタイル: 台詞の時刻を拍に寄せない
     let lo = 0, hi = beats.length - 1;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (beats[mid] < t) lo = mid + 1; else hi = mid; }
     let best = t, bd = 0.13;
@@ -673,7 +676,7 @@ J.plan = (project, audio) => {
         if (fxOn('slice') && rng.chance(g * 0.5 + (emph ? 0.3 : 0))) addEvent(cs, 'slice', 0.6 + rng.range(0, 0.8) * g + (emph ? 0.5 : 0), rng.pick([2, 3, 4]) * F);
         if (fxOn('block') && rng.chance(g * 0.22)) addEvent(cs + rng.range(0, 0.05), 'block', 0.5 + g, rng.pick([2, 4]) * F);
         if (fxOn('shake') && (emph || rng.chance(fx.motion * 0.18))) addEvent(cs, 'shake', (emph ? 1 : 0.5) * fx.motion, 0.3);
-        if (fxOn('flash') && fx.flash && (ln.impact && k === 0 || (kime && !isLocalReroll))) addEvent(cs, 'flash', 1, 3 * F);
+        if (fxOn('flash') && fx.flash && !(st && st.safe) && (ln.impact && k === 0 || (kime && !isLocalReroll))) addEvent(cs, 'flash', 1, 3 * F);
         if (kime && !isLocalReroll) {                // キメ: a hard accent where the line lands
           if (fxOn('zoom')) addEvent(cs, 'zoom', 1.1, 0.25);
           if (fxOn('shake')) addEvent(cs + 0.04, 'shake', 1.1 * Math.max(0.5, fx.motion), 0.35);

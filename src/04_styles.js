@@ -137,6 +137,21 @@ J.STYLES = {
     bias: { layout: { huge: 2.2, pill: 2, mixed: 1.4, labels: 1.2, center: 1.2 }, enter: { zoom: 1.6, wipe: 1.4, pop: 1.2 }, exit: { shrink: 1.6, wipe: 1.2 } },
     decor: { hud: 0.8, leaders: 0.8, stripes: 0.6 }, hud: true, useGrad: true,
   },
+  // 八咫スタイル（特務機関八咫暗行部隊の予告用・フォーク独自）:
+  // 暗い配色だけ（背景の切り替えで白にならない）／点滅・反転・フラッシュ系の演出を抽選から外す（safe）／
+  // 台詞向け：拍合わせなし、行頭の話者名「トーワ：」を表示から外す（dialogue）
+  yata: {
+    name: '八咫', desc: '炭色地・シルバーと藍・明朝とゴシック・点滅なし（台詞向け）',
+    schemes: [
+      { bg: '#0D0E11', fg: '#ECEFF3', sub: '#8C929C', accent: '#7C93AF', accent2: '#FFFFFF', ink: '#ECEFF3', dim: '#181A1F', ghostA: '#4F6F96', ghostB: '#C9CED6' },
+      { bg: '#08090B', fg: '#FFFFFF', sub: '#9AA0A8', accent: '#8C99AA', accent2: '#7C93AF', ink: '#FFFFFF', dim: '#14161A', ghostA: '#4F6F96', ghostB: '#8C929C' },
+    ],
+    fonts: { display: ['mincho_bold', 'gothic_black'], serif: ['mincho_bold', 'mincho'], body: ['gothic_med'], mono: ['mono'] },
+    texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
+    bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
+    decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
+    safe: true, dialogue: true,
+  },
   mono: {
     name: 'モノ・RGB', desc: '灰色の空間・白い明朝・強いRGB分離・座標の円',
     schemes: [
@@ -149,7 +164,7 @@ J.STYLES = {
     decor: { rings: 1.4, hud: 0.6, dots: 1 }, hud: false,
   },
 };
-J.STYLE_ORDER = ['noir', 'crimson', 'caution', 'magenta', 'paper', 'hud', 'mint', 'specimen', 'transit', 'blueprint', 'rouge', 'mono'];
+J.STYLE_ORDER = ['yata', 'noir', 'crimson', 'caution', 'magenta', 'paper', 'hud', 'mint', 'specimen', 'transit', 'blueprint', 'rouge', 'mono'];
 
 /* resolve style + user colour/font overrides into an effective style */
 J.resolveStyle = (project) => {
@@ -192,3 +207,18 @@ function keyStyle(st) {
 }
 function pickDefined(o, keys) { const r = {}; for (const k of keys) if (o[k]) r[k] = o[k]; return r; }
 })();
+
+/* 八咫スタイル（safe）で抽選から外す、点滅・反転・フラッシュ系の演出（光過敏への配慮。フォーク独自） */
+J.SAFE_OFF = ['hrFlashlight', 'flicker', 'invertBox', 'hrBlinkCreep', 'xgStrobe', 'glowFlicker', 'flashBox', 'hrFlickerLight', 'tyOutlineBlink',
+  'xkBlink', 'tzCaretBlink', 'overexposeOut', 'hrFlickerDie', 'knWordBlink', 'xiInverseBand', 'knWordPlate', 'xpBlinkCells',
+  'invert', 'flash', 'bloomFlash', 'bandInvert', 'negativeRing', 'mirrorFlash', 'strobe', 'xrEdgeBars', 'xrColorStrobe', 'xrLampFlicker',
+  'xrCheckerInvert', 'xrClockInvert', 'xrBlink', 'tzRuleFlash', 'tzRegTicks', 'tzGridFlash', 'hrBlink', 'flashCross',
+  'whiteFrame', 'blackFrame', 'xrExposureDip', 'filmBurn', 'xrTileLights', 'xrScanBurst', 'tvStatic', 'crtOff', 'hrSubliminal',
+  'hrSignalLoss', 'zoomStutter', 'xrDropout', 'echoFrames',
+  'panelWipe', 'irisTrans', 'doors', 'blindsTrans', 'splitSlide', 'lightSweep', 'wzShojiPass', 'wzMaku', 'kzCardSlam', 'tzKnockBand', 'xrCrossSplit', 'xrDiagSlice'];
+/* 八咫スタイル（safe）で使う場面転換：色の面で画面を覆わず、次のカットをそのまま見せるものだけ
+   （暗い画面に明るい面が一瞬入ると、点滅と同じくらいまぶしいため） */
+J.SAFE_TRANS = ['pushSlide', 'zoomThrough', 'whipPan', 'spinOut', 'cubeTurn', 'xqWindowZoom', 'xqSoftSweep', 'xqStretchSmear', 'xqFlipOver',
+  'xqPagePeel', 'hzSlideDown', 'hzLinger', 'hzBlackout', 'kzShoveOff', 'kzCarousel'];
+/* 台詞向け（dialogue）: 行頭の話者名「トーワ：」「勅使河原(ウィル)：」を表示から外す。時刻タグ [mm:ss.xx] はそのまま */
+J.stripSpeakers = (lyrics) => String(lyrics || '').replace(/^((?:\[[^\]]*\])*)[ \t]*[^\s：:［\[\]「」『』、。！？!?]{1,14}：[ \t]*/gm, '$1');
