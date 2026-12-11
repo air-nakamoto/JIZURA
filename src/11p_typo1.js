@@ -946,10 +946,10 @@ reg('yataCard', {
     const { W, H, sc } = env, cut = env.cut, Pm = env.cut.params;
     const txt = String(cut.text).trim().split(/\s+/).join('\n');
     const ruby = cut.ruby || null;
-    const o = { track: 0.12, lead: ruby ? 2.0 : 1.6 };
-    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.8, H * 0.5, o), H * 0.12);
+    const o = { track: 0.06, lead: ruby ? 2.0 : 1.5 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.84, H * 0.62, o), H * 0.17);
     const it = Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o);
-    const bb = J.mainDraw(env, it);
+    const bb = J.mainDraw(env, Object.assign(it, { ghost: false }));
     if (ruby) {
       const gl = glyphPts(it), chars = gl.map(g => g.ch).join('');
       const a0 = inE(env, 0.45, 0.15) * outK(env);
@@ -1010,5 +1010,57 @@ reg('yataSerious', {
     return bb;
   },
 });
+
+
+/* 八咫 v5: manga variations. No metadata, duplicate dialogue or flashing. */
+const yataManga = (id, name, mode) => reg(id, {
+  name, tags: ['pop', 'graphic'], ae: 'pop', w: 0, yataOnly: true, fits: () => true, treat: false,
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0] }; },
+  render(env) {
+    const {W,H,sc,cut} = env;
+    const font = cut.params.font, t = String(cut.text || '').trim();
+    const a = inE(env, 0.22) * outK(env), lw = Math.max(2, H * 0.004);
+    const draw = (text,x,y,w,h,scale=1,delay=0) => {
+      if (!text) return null;
+      const mt = mainLines(text,w,h,12,6), o = {track:0.025,lead:1.15};
+      const size = Math.min(J.fitSize(mt,font,w*0.86,h*0.75,o),h*0.52)*scale;
+      return env.draw(Object.assign({text:mt,font,size,x,y,color:sc.fg,alpha:inE(env,0.24,delay)*outK(env),ghost:false},o));
+    };
+    const frame = (x,y,w,h) => env.line([[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]],sc.sub,lw,a*0.8,false);
+    const ch = [...t], split = ch.findIndex(c=>/[、！？!?っ]/.test(c));
+    const at = split >= 2 && split < ch.length-2 ? split+1 : Math.max(1,Math.ceil(ch.length*0.42));
+    const first=ch.slice(0,at).join(''), second=ch.slice(at).join('');
+    if (mode === 'burst') {
+      for(let i=0;i<30;i++) {
+        const r=i*Math.PI*2/30;
+        env.line([[W/2+Math.cos(r)*W*0.37,H/2+Math.sin(r)*H*0.34],[W/2+Math.cos(r)*W*0.64,H/2+Math.sin(r)*H*0.63]],sc.sub,lw,a*0.6,false);
+      }
+      draw(t,W/2,H/2,W*0.83,H*0.72);
+    } else if (mode === 'split' && second) {
+      frame(W*.07,H*.15,W*.34,H*.70); frame(W*.43,H*.15,W*.50,H*.70);
+      draw(first,W*.24,H*.50,W*.34,H*.60,1); draw(second,W*.68,H*.50,W*.50,H*.70,1,0.14);
+    } else if (mode === 'bands' && second) {
+      env.line([[W*.07,H*.12],[W*.93,H*.12],[W*.93,H*.43],[W*.07,H*.53],[W*.07,H*.12]],sc.sub,lw,a,false);
+      env.line([[W*.07,H*.57],[W*.93,H*.47],[W*.93,H*.88],[W*.07,H*.88],[W*.07,H*.57]],sc.sub,lw,a,false);
+      draw(first,W*.50,H*.30,W*.84,H*.30); draw(second,W*.50,H*.71,W*.84,H*.32,1,0.12);
+    } else if (mode === 'punch' && second) {
+      draw(first,W*.30,H*.24,W*.48,H*.28,0.8);
+      const p=[[W*.08,H*.54],[W*.12,H*.40],[W*.32,H*.43],[W*.39,H*.32],[W*.51,H*.41],[W*.72,H*.34],[W*.80,H*.43],[W*.92,H*.44],[W*.88,H*.64],[W*.94,H*.78],[W*.69,H*.80],[W*.57,H*.89],[W*.43,H*.80],[W*.20,H*.87],[W*.16,H*.73],[W*.08,H*.54]];
+      env.line(p,sc.sub,lw,a,false); draw(second,W*.50,H*.61,W*.73,H*.36,1,0.18);
+    } else if (mode === 'return') {
+      draw(t,W*.50,H*.47,W*.87,H*.45);
+      const k=inE(env,0.5,0.10);
+      env.line([[W*.22,H*.68],[W*(.22+.56*k),H*.64]],sc.accent,lw*2,a,false);
+    } else {
+      frame(W*.12,H*.18,W*.76,H*.64); draw(t,W/2,H/2,W*.76,H*.58);
+    }
+    return bbRect(W*.07,H*.12,W*.93,H*.89);
+  }
+});
+yataManga('yataMangaBurst','八咫マンガ・集中線','burst');
+yataManga('yataMangaSplit','八咫マンガ・大小コマ','split');
+yataManga('yataMangaBands','八咫マンガ・斜めコマ','bands');
+yataManga('yataMangaPunch','八咫マンガ・オチ','punch');
+yataManga('yataReturn','八咫・通常業務','return');
 
 })();
