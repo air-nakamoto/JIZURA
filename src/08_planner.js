@@ -293,6 +293,14 @@ J.plan = (project, audio) => {
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
   if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
+  const mangaLines = new Map();
+  let mangaIndex = 0;
+  if (st.mangaLooks) parsed.lines.forEach((ln, i) => {
+    if (ln.speaker !== 'ヒマリ' || ln.look) return;
+    const t = ln.text || '';
+    const cycle = st.mangaLooks[mangaIndex++ % st.mangaLooks.length];
+    mangaLines.set(i, /通常業務に戻/.test(t) ? 'yataReturn' : /起[ー〜～]*き[ー〜～]*ろ/.test(t) ? 'yataMangaBurst' : /車.*壊/.test(t) ? 'yataMangaPunch' : cycle);
+  });
   const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
   const title = project.title || parsed.meta.ti || '';
   const artist = project.artist || parsed.meta.ar || '';
@@ -321,7 +329,7 @@ J.plan = (project, audio) => {
     version: 1, generator: 'JIZURA', appVersion: '@VERSION@', title, artist, W, H, fps: project.fps || 24,
     duration: tm.duration, styleKey: project.style, style: st, fx, seed: project.seed,
     lines: [], cuts: [], events: [], beats: audio && audio.beats ? audio.beats.slice() : [],
-    hud: fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
+    hud: st.cleanFrame ? false : fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
     keyBg: J.keyMode ? J.keyMode(project) : null,   // 'green' | 'black' | null — 合成用の背景
     centerFree: !!zones, zones,
     typeset: !!project.typeset, unify: !!project.unify || !!(st && st.dialogue),   // 八咫スタイル: 統一感は常にオン
@@ -505,8 +513,8 @@ J.plan = (project, audio) => {
         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
-        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || st.speakerLook[ln.speaker]) : null;
-        const spkKey = spkLook && !ln.look ? ln.speaker : null;   // 独自演出の行はそろえる対象から外す
+        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || mangaLines.get(li) || st.speakerLook[ln.speaker]) : null;
+        const spkKey = spkLook && !ln.look ? (ln.speaker === 'ヒマリ' ? ln.speaker + ':' + spkLook : ln.speaker) : null;   // 独自演出の行はそろえる対象から外す
         if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
@@ -752,6 +760,19 @@ J.plan = (project, audio) => {
     if (c.layout === 'interlude') { c.params = Object.assign({}, c.params, { showTitle: false }); return; }   // no lyric: the whole frame
     c.zone = zoneOf(c.line);
   });
+  if (st.cleanFrame) {
+    for (const c of plan.cuts) {
+      for (const part of [c, c.companion].filter(Boolean)) {
+        part.decor = []; part.bg = 'none'; part.bgP = {};
+        if (/^yata(?:Card|Manga|Return)/.test(part.layout)) {
+          part.treat = 'none'; part.treatP = {}; part.cam = 'push'; part.camP = {};
+          part.hold = 'still'; part.enter = 'cut'; part.inDur = 0.12;
+          part.exit = 'cut'; part.outDur = 0; part.trans = null; part.morph = null;
+        }
+      }
+    }
+    plan.events = plan.events.filter(e => !plan.cuts.some(c => /^yata(?:Card|Manga|Return)/.test(c.layout) && e.t < c.end && e.t + e.dur > c.start));
+  }
   plan.events.sort((a, b) => a.t - b.t);
   plan.energy = audio && audio.energy ? audio.energy : null;
   plan.energyRate = audio && audio.energyRate ? audio.energyRate : 0;
@@ -1000,7 +1021,7 @@ function pickLayout(rng, st, en, n, dur, history, emph, recap, portrait) {
   const cands = [];
   for (const k of J.LAYOUT_ORDER) {
     const L = J.LAYOUTS[k];
-    if (!en.layout[k] || !L.fits(n)) continue;
+    if (!en.layout[k] || L.yataOnly || !L.fits(n)) continue;
     let w = wkey(st.bias.layout, k, L.w ?? 1) * novelty(history, 'layout', k);
     if (portrait) w *= L.portrait != null ? L.portrait : wkey(PORTRAIT_W, k, 1);
     if (emph && L.emph) w *= L.emph;
@@ -1065,6 +1086,7 @@ function decorParams(rng, k) {
   return { id: k, seed: rng.int(1, 1e9), n: rng.int(1, 3) + (k === 'shapes' ? 3 : 0) + (k === 'sparks' ? 4 : 0), right: rng.chance(0.5), low: rng.chance(0.5), accent: rng.chance(0.4), corner: rng.chance(0.5), big: rng.chance(0.4), mode: rng.pick(['count', 'index']), from: rng.int(0, 20), to: rng.int(30, 999), v: rng.int(0, 5), r: rng() };
 }
 function pickDecor(rng, st, en, fx, layout, history = []) {
+  if (st.cleanFrame) return [];
   const count = Math.round(fx.decor * 2.8 * rng.range(0.45, 1.15));
   const recent = new Set(history.slice(-2).flatMap(h => h.decor || []));
   const LD = J.LAYOUTS[layout] || {};

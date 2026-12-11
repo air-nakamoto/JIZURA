@@ -149,9 +149,10 @@ J.STYLES = {
     fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },   // 台詞はゴシック
     texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
     bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
-    decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
-    safe: true, dialogue: true,
-    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+    decor: {}, hud: false, glow: 0,
+    safe: true, dialogue: true, cleanFrame: true,
+    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },
+    mangaLooks: ['panels', 'yataMangaBurst', 'yataMangaSplit', 'yataMangaBands', 'yataMangaPunch'],   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
     narrSpeakers: ['カード'],
     narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },
