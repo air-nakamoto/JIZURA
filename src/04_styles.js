@@ -146,11 +146,14 @@ J.STYLES = {
       { bg: '#0D0E11', fg: '#ECEFF3', sub: '#8C929C', accent: '#7C93AF', accent2: '#FFFFFF', ink: '#ECEFF3', dim: '#181A1F', ghostA: '#4F6F96', ghostB: '#C9CED6' },
       { bg: '#08090B', fg: '#FFFFFF', sub: '#9AA0A8', accent: '#8C99AA', accent2: '#7C93AF', ink: '#FFFFFF', dim: '#14161A', ghostA: '#4F6F96', ghostB: '#8C929C' },
     ],
-    fonts: { display: ['mincho_bold', 'gothic_black'], serif: ['mincho_bold', 'mincho'], body: ['gothic_med'], mono: ['mono'] },
+    fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },   // 台詞はゴシック
     texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
     bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
     decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
     safe: true, dialogue: true,
+    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+    narrSpeakers: ['カード'],
+    narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },
   mono: {
     name: 'モノ・RGB', desc: '灰色の空間・白い明朝・強いRGB分離・座標の円',
@@ -221,4 +224,24 @@ J.SAFE_OFF = ['hrFlashlight', 'flicker', 'invertBox', 'hrBlinkCreep', 'xgStrobe'
 J.SAFE_TRANS = ['pushSlide', 'zoomThrough', 'whipPan', 'spinOut', 'cubeTurn', 'xqWindowZoom', 'xqSoftSweep', 'xqStretchSmear', 'xqFlipOver',
   'xqPagePeel', 'hzSlideDown', 'hzLinger', 'hzBlackout', 'kzShoveOff', 'kzCarousel'];
 /* 台詞向け（dialogue）: 行頭の話者名「トーワ：」「勅使河原(ウィル)：」を表示から外す。時刻タグ [mm:ss.xx] はそのまま */
-J.stripSpeakers = (lyrics) => String(lyrics || '').replace(/^((?:\[[^\]]*\])*)[ \t]*[^\s：:［\[\]「」『』、。！？!?]{1,14}：[ \t]*/gm, '$1');
+// 話者名（「トーワ：」など）は画面から外し、目印（U+E001 名前 U+E002）として行に残す。
+// 「名前@レイアウト：」と書くと、その行だけ独自の演出（レイアウト）にできる。
+J.NARR_RE = /^(?:N|Ｎ|NA|ＮＡ|ナレ|ナレーション|ナレーター)$/;
+J.SPK_RE = /^\uE001([^\uE002]*)\uE002/;
+J.stripSpeakers = (lyrics) => String(lyrics || '').replace(/^((?:\[[^\]]*\])*)[ \t]*([^\s：:［\[\]「」『』、。！？!?]{1,30})：[ \t]*/gm, (m, pre, who) => pre + '\uE001' + who + '\uE002');
+// 行から目印を取り出す: speaker（話者）、look（独自のレイアウト）、narr（明朝にするか）、ruby（｜二人《バディ》）
+J.takeSpeaker = (ln, st) => {
+  const m = ln.text && ln.text.match(J.SPK_RE);
+  if (m) {
+    const [who, look] = m[1].split(/[@＠]/);
+    ln.text = ln.text.slice(m[0].length).trim();
+    ln.speaker = who; if (look) ln.look = look;
+    ln.narr = J.NARR_RE.test(who) || !!(st && st.narrSpeakers && st.narrSpeakers.includes(who));
+  }
+  if (ln.text && ln.text.includes('《')) {
+    const ruby = [];
+    ln.text = ln.text.replace(/｜([^｜《》]+)《([^》]+)》|([\u4E00-\u9FFF々〆ヶ]+)《([^》]+)》/g, (_, a, b, c, d) => { ruby.push({ base: a || c, rt: b || d }); return a || c; });
+    if (ruby.length) ln.ruby = ruby;
+  }
+};
+J.narrStyle = (st) => st && st.narrFonts ? (st._narr || (st._narr = Object.assign({}, st, { fonts: Object.assign({}, st.fonts, st.narrFonts) }))) : st;

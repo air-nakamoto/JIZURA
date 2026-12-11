@@ -937,4 +937,78 @@ reg('tyLineFocus', {
   },
 });
 
+/* ================================================================== 八咫スタイル用（フォーク独自） */
+/* yataCard — 作品紹介のカード。1枚に1回だけ表示し、「｜二人《バディ》」のルビを漢字の上に小さく振る */
+reg('yataCard', {
+  name: '八咫カード（ルビ対応）', tags: ['editorial', 'calm'], ae: 'type', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0] }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = env.cut.params;
+    const txt = String(cut.text).trim().split(/\s+/).join('\n');
+    const ruby = cut.ruby || null;
+    const o = { track: 0.12, lead: ruby ? 2.0 : 1.6 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.8, H * 0.5, o), H * 0.12);
+    const it = Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o);
+    const bb = J.mainDraw(env, it);
+    if (ruby) {
+      const gl = glyphPts(it), chars = gl.map(g => g.ch).join('');
+      const a0 = inE(env, 0.45, 0.15) * outK(env);
+      ruby.forEach(r => {
+        const i = chars.indexOf(r.base);
+        if (i < 0 || a0 <= 0) return;
+        const g0 = gl[i], g1 = gl[i + [...r.base].length - 1];
+        env.draw({ text: r.rt, font: Pm.font, size: size * 0.5, track: 0.04, x: (g0.x + g1.x) / 2, y: Math.min(g0.y, g1.y) - size * 0.74, color: sc.fg, alpha: a0, ghost: false });
+      });
+    }
+    return bb;
+  },
+});
+
+/* yataBigWord — 1語だけデカ文字（歌詞で *相棒* と囲んだ語）。その語は言うタイミングに合わせて出る */
+reg('yataBigWord', {
+  name: '八咫デカ文字', tags: ['pop'], ae: 'pop', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0], small: fontsOf(st, ['body'])[0], key: (cut.emph && cut.emph[0]) || null }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params;
+    const t = String(cut.text).replace(/\s+/g, ''), key = Pm.key, i = key ? t.indexOf(key) : -1;
+    if (i < 0) {
+      const mt = mainLines(t, W, H);
+      return J.mainDraw(env, { text: mt, font: Pm.font, size: Math.min(J.fitSize(mt, Pm.font, W * 0.8, H * 0.5, {}), H * 0.16), x: W / 2, y: H / 2, color: sc.fg });
+    }
+    const pre = t.slice(0, i), post = t.slice(i + key.length);
+    const dur = Math.max(0.5, (cut.end || 0) - (cut.start || 0));
+    const kt = dur * Math.min(0.75, J.glyphCount(pre) / Math.max(1, J.glyphCount(t)));   // 語を言うあたりで出す
+    const out = outK(env);
+    const ps = Math.min(H * 0.075, W * 0.84 / Math.max(1, J.glyphCount(pre) * 1.08));
+    const bb = pre ? J.mainDraw(env, { text: pre, font: Pm.font, size: ps, track: 0.06, x: W / 2, y: H * 0.22, color: sc.sub }) : bbRect(W * 0.3, H * 0.2, W * 0.7, H * 0.25);
+    const e = E.outExpo(J.clamp((env.lt - kt) / 0.28));
+    if (e > 0) {
+      const ks = Math.min(H * 0.38, W * 0.82 / Math.max(1, J.glyphCount(key) * 1.04));
+      env.draw({ text: key, font: Pm.font, size: ks * (0.7 + 0.3 * e), track: 0.02, x: W / 2, y: H * 0.53, color: sc.fg, alpha: e * out, ghost: false });
+      if (post) env.draw({ text: post, font: Pm.font, size: ps, track: 0.06, x: W / 2, y: H * 0.84, color: sc.sub, alpha: e * out, ghost: false });
+    }
+    return bbRect(W * 0.12, H * 0.14, W * 0.88, H * 0.9);
+  },
+});
+
+/* yataSerious — シリアス演出。中央に字間を広く取った文字と、ゆっくり伸びる細い罫線だけ */
+reg('yataSerious', {
+  name: '八咫シリアス', tags: ['calm', 'editorial'], ae: 'blur', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['serif'])[0] }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params;
+    const txt = String(cut.text).trim().split(/\s+/).join('\n');
+    const o = { track: 0.32, lead: 1.9 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.7, H * 0.4, o), H * 0.085);
+    const bb = J.mainDraw(env, Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o));
+    const k = E.outCubic(J.clamp(env.lt / 2.2)) * outK(env), lw = hair(env);
+    const half = W * 0.32 * k, y0 = bb.y0 - size * 0.9, y1 = bb.y1 + size * 0.9;
+    if (k > 0) {
+      env.line([[W / 2 - half, y0], [W / 2 + half, y0]], sc.sub, lw, 0.7 * k, false);
+      env.line([[W / 2 - half, y1], [W / 2 + half, y1]], sc.sub, lw, 0.7 * k, false);
+    }
+    return bb;
+  },
+});
+
 })();

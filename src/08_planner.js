@@ -292,6 +292,8 @@ J.plan = (project, audio) => {
   const st = J.resolveStyle(project);
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
+  if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
+  const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
   const title = project.title || parsed.meta.ti || '';
   const artist = project.artist || parsed.meta.ar || '';
   const tm = J.computeTiming(project, parsed, audio);
@@ -322,7 +324,7 @@ J.plan = (project, audio) => {
     hud: fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
     keyBg: J.keyMode ? J.keyMode(project) : null,   // 'green' | 'black' | null — 合成用の背景
     centerFree: !!zones, zones,
-    typeset: !!project.typeset, unify: !!project.unify,
+    typeset: !!project.typeset, unify: !!project.unify || !!(st && st.dialogue),   // 八咫スタイル: 統一感は常にオン
     fadeOut: { video: Math.max(0, +((project.fadeOut && project.fadeOut.video) || 0)), audio: Math.max(0, +((project.fadeOut && project.fadeOut.audio) || 0)) },
     lang: J.resolveLang ? J.resolveLang(project) : 'ja',   // 歌詞の言語 (auto → detected)
   };
@@ -440,7 +442,8 @@ J.plan = (project, audio) => {
     plan.lines.push({ index: li, src: ln.src, lrc: ln.lrc, text: ln.text, gapBefore: !!ln.gapBefore, start: s, end: e, visEnd, note: ln.note, impact: ln.impact, emph: ln.emph, chunks: null, seed: activeSeed });
     const chunks = ln.manual || (plan.lang === 'en' ? J.phraseChunks(J.chunkText(ln.text)) : J.chunkText(ln.text));
     plan.lines[li].chunks = chunks;
-    const L = J.lerp(1.3, 0.5, fx.density);
+    let L = J.lerp(1.3, 0.5, fx.density);
+    if (st && st.dialogue) L = Math.max(L, 3.2);           // 八咫スタイル: 台詞は約3秒に1カット（コロコロ変えない）
     let nC = Math.round(D / L);
     const maxC = chunks.length + (chunks.length >= 2 && D > 2.0 ? 1 : 0);
     nC = J.clamp(nC, 1, Math.max(1, maxC));
@@ -502,6 +505,9 @@ J.plan = (project, audio) => {
         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
+        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || st.speakerLook[ln.speaker]) : null;
+        const spkKey = spkLook && !ln.look ? ln.speaker : null;   // 独自演出の行はそろえる対象から外す
+        if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
         let hold = ov.hold && J.HOLD[ov.hold] ? ov.hold : pickHold(rng, en, fx, history);
@@ -513,6 +519,9 @@ J.plan = (project, audio) => {
           weightGrow = UU.weightGrow({ kime, nn, rng, dur });
           if (weightGrow) enter = UU.softEnter(enter, rng);
         }
+        if (spkKey) { const M = SPK[spkKey] || (SPK[spkKey] = { enter, exit, hold }); enter = M.enter; exit = M.exit; hold = M.hold; }
+        const serious = ln.look === 'yataSerious';   // シリアス演出: ぼかしでゆっくり出入り、ゆっくり寄る、飾りなし
+        if (serious) { enter = 'blur'; exit = 'blur'; hold = J.HOLD.drift ? 'drift' : 'still'; }
         const durs = (en2, ex2) => {
           let a = J.clamp(dur * 0.36, 0.12, 0.6);
           if (en2 === 'type') a = J.clamp(nn * 0.055 + 0.1, 0.15, dur * 0.65);
@@ -526,10 +535,11 @@ J.plan = (project, audio) => {
           return [a, b];
         };
         let [inDur, outDur] = durs(enter, exit);
+        if (serious) { inDur = Math.min(dur * 0.4, 1.1); outDur = Math.min(dur * 0.3, 0.8); }
         let sch = schemeIdx;
         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
         let LD = J.LAYOUTS[layout];
-        let params = LD.plan(rng, { text: txt, n: nn, W: LW, H: LH, dur }, st);
+        let params = LD.plan(spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
         let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
         let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
         if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
@@ -539,6 +549,8 @@ J.plan = (project, audio) => {
         let cam = ov.cam && J.CAMERA[ov.cam] ? ov.cam : pickCam(rng, st, en, fx, LD, emph, history);
         if (UU) cam = UU.cam(li, cam, { kime, emph, rng });
         let camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {};
+        if (spkKey) { const M = SPK[spkKey]; if (M.cam == null) { M.cam = cam; M.treat = treat; M.decor = decor; } cam = M.cam; treat = M.treat; decor = M.decor; treatP = J.TREAT[treat].plan ? J.TREAT[treat].plan(rng, st) : {}; camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {}; }
+        if (serious) { cam = 'push'; camP = J.CAMERA.push.plan ? J.CAMERA.push.plan(rng, st) : {}; decor = []; treat = 'none'; treatP = {}; bg = 'none'; }
         let cutSeed = J.h(lineSeed, k, 17);
         // 統一感: a line that comes back (サビ etc.) is shown exactly as the first time
         const again = UU ? UU.again(li, k, txt) : null;
@@ -564,7 +576,7 @@ J.plan = (project, audio) => {
         let techBgP = null;
         if (tech.layout && J.LAYOUTS[tech.layout] && !J.LAYOUTS[tech.layout].special) {
           layout = tech.layout; LD = J.LAYOUTS[layout];
-          try { params = LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, st); } catch (e) {}
+          try { params = LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, ln.narr && J.narrStyle ? J.narrStyle(st) : st); } catch (e) {}
         }
         if (tech.enter && J.ENTER[tech.enter]) enter = tech.enter;
         if (tech.exit && J.EXIT[tech.exit]) exit = tech.exit;
@@ -653,7 +665,7 @@ J.plan = (project, audio) => {
           setPrevExit('cut', 0);
         }
         if (k === 0 && prevCut && prevCut.line !== li && (trans || morph)) firstCrossJoin = { trans, transP, transDur, morph };
-        const cut = makeCut({ text: txt, lineText: ln.text, note: ln.note, line: li, start: cs, end: ce, layout, enter, exit, hold, inDur, outDur, params, decor, scheme: sch, seed: cutSeed, emph, recap: !!u.recap, words: J.chunkText(txt), stagger: LS && LS.stagger != null ? LS.stagger : rng.range(0.025, 0.06),
+        const cut = makeCut({ narr: !!ln.narr, speaker: ln.speaker || null, emphWords: ln.emph, ruby: ln.ruby || null, text: txt, lineText: ln.text, note: ln.note, line: li, start: cs, end: ce, layout, enter, exit, hold, inDur, outDur, params, decor, scheme: sch, seed: cutSeed, emph, recap: !!u.recap, words: J.chunkText(txt), stagger: LS && LS.stagger != null ? LS.stagger : rng.range(0.025, 0.06),
           treat, treatP, bg, bgP: techBgP || (bg === lineBg ? lineBgP : {}), cam, camP, trans, transP, transDur, zone: Z, utext: u.text });
         if ((kime && !isLocalReroll) || (LS && LS.kime)) cut.kime = true;
         if (weightGrow) cut.weightGrow = true;
@@ -780,6 +792,7 @@ function makeUnify(lines, C) {
   const pal = i => { const s2 = sec[i]; if (!pals.has(s2)) pals.set(s2, { layout: [], enter: [], exit: [], hold: [], cam: [], decor: [], treat: [], trans: [] }); return pals.get(s2); };
   // keep up to max distinct picks per part; once full, mostly reuse them
   const sticky = (i, g, v, max, rng, fits = () => true, reuse = 0.85) => {
+    if (st && st.dialogue) { max = 1; reuse = 1; }          // 八咫スタイル: パートごとに見せ方を1種類にそろえる
     const P = pal(i)[g];
     if (P.length >= max && rng.chance(reuse)) { const pool = P.filter(k => ok(g, k) && fits(k)); if (pool.length) return rng.pick(pool); }
     if (!P.includes(v) && P.length < max) P.push(v);

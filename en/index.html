@@ -2044,11 +2044,14 @@ J.STYLES = {
       { bg: '#0D0E11', fg: '#ECEFF3', sub: '#8C929C', accent: '#7C93AF', accent2: '#FFFFFF', ink: '#ECEFF3', dim: '#181A1F', ghostA: '#4F6F96', ghostB: '#C9CED6' },
       { bg: '#08090B', fg: '#FFFFFF', sub: '#9AA0A8', accent: '#8C99AA', accent2: '#7C93AF', ink: '#FFFFFF', dim: '#14161A', ghostA: '#4F6F96', ghostB: '#8C929C' },
     ],
-    fonts: { display: ['mincho_bold', 'gothic_black'], serif: ['mincho_bold', 'mincho'], body: ['gothic_med'], mono: ['mono'] },
+    fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },   // 台詞はゴシック
     texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
     bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
     decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
     safe: true, dialogue: true,
+    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+    narrSpeakers: ['カード'],
+    narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },
   mono: {
     name: 'モノ・RGB', desc: '灰色の空間・白い明朝・強いRGB分離・座標の円',
@@ -2119,7 +2122,27 @@ J.SAFE_OFF = ['hrFlashlight', 'flicker', 'invertBox', 'hrBlinkCreep', 'xgStrobe'
 J.SAFE_TRANS = ['pushSlide', 'zoomThrough', 'whipPan', 'spinOut', 'cubeTurn', 'xqWindowZoom', 'xqSoftSweep', 'xqStretchSmear', 'xqFlipOver',
   'xqPagePeel', 'hzSlideDown', 'hzLinger', 'hzBlackout', 'kzShoveOff', 'kzCarousel'];
 /* 台詞向け（dialogue）: 行頭の話者名「トーワ：」「勅使河原(ウィル)：」を表示から外す。時刻タグ [mm:ss.xx] はそのまま */
-J.stripSpeakers = (lyrics) => String(lyrics || '').replace(/^((?:\[[^\]]*\])*)[ \t]*[^\s：:［\[\]「」『』、。！？!?]{1,14}：[ \t]*/gm, '$1');
+// 話者名（「トーワ：」など）は画面から外し、目印（U+E001 名前 U+E002）として行に残す。
+// 「名前@レイアウト：」と書くと、その行だけ独自の演出（レイアウト）にできる。
+J.NARR_RE = /^(?:N|Ｎ|NA|ＮＡ|ナレ|ナレーション|ナレーター)$/;
+J.SPK_RE = /^\uE001([^\uE002]*)\uE002/;
+J.stripSpeakers = (lyrics) => String(lyrics || '').replace(/^((?:\[[^\]]*\])*)[ \t]*([^\s：:［\[\]「」『』、。！？!?]{1,30})：[ \t]*/gm, (m, pre, who) => pre + '\uE001' + who + '\uE002');
+// 行から目印を取り出す: speaker（話者）、look（独自のレイアウト）、narr（明朝にするか）、ruby（｜二人《バディ》）
+J.takeSpeaker = (ln, st) => {
+  const m = ln.text && ln.text.match(J.SPK_RE);
+  if (m) {
+    const [who, look] = m[1].split(/[@＠]/);
+    ln.text = ln.text.slice(m[0].length).trim();
+    ln.speaker = who; if (look) ln.look = look;
+    ln.narr = J.NARR_RE.test(who) || !!(st && st.narrSpeakers && st.narrSpeakers.includes(who));
+  }
+  if (ln.text && ln.text.includes('《')) {
+    const ruby = [];
+    ln.text = ln.text.replace(/｜([^｜《》]+)《([^》]+)》|([\u4E00-\u9FFF々〆ヶ]+)《([^》]+)》/g, (_, a, b, c, d) => { ruby.push({ base: a || c, rt: b || d }); return a || c; });
+    if (ruby.length) ln.ruby = ruby;
+  }
+};
+J.narrStyle = (st) => st && st.narrFonts ? (st._narr || (st._narr = Object.assign({}, st, { fonts: Object.assign({}, st.fonts, st.narrFonts) }))) : st;
 
 /* ============================================================
    JIZURA — motion recipes: entrances / holds / exits
@@ -3856,6 +3879,8 @@ J.plan = (project, audio) => {
   const st = J.resolveStyle(project);
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
+  if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
+  const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
   const title = project.title || parsed.meta.ti || '';
   const artist = project.artist || parsed.meta.ar || '';
   const tm = J.computeTiming(project, parsed, audio);
@@ -3886,7 +3911,7 @@ J.plan = (project, audio) => {
     hud: fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
     keyBg: J.keyMode ? J.keyMode(project) : null,   // 'green' | 'black' | null — 合成用の背景
     centerFree: !!zones, zones,
-    typeset: !!project.typeset, unify: !!project.unify,
+    typeset: !!project.typeset, unify: !!project.unify || !!(st && st.dialogue),   // 八咫スタイル: 統一感は常にオン
     fadeOut: { video: Math.max(0, +((project.fadeOut && project.fadeOut.video) || 0)), audio: Math.max(0, +((project.fadeOut && project.fadeOut.audio) || 0)) },
     lang: J.resolveLang ? J.resolveLang(project) : 'ja',   // 歌詞の言語 (auto → detected)
   };
@@ -4004,7 +4029,8 @@ J.plan = (project, audio) => {
     plan.lines.push({ index: li, src: ln.src, lrc: ln.lrc, text: ln.text, gapBefore: !!ln.gapBefore, start: s, end: e, visEnd, note: ln.note, impact: ln.impact, emph: ln.emph, chunks: null, seed: activeSeed });
     const chunks = ln.manual || (plan.lang === 'en' ? J.phraseChunks(J.chunkText(ln.text)) : J.chunkText(ln.text));
     plan.lines[li].chunks = chunks;
-    const L = J.lerp(1.3, 0.5, fx.density);
+    let L = J.lerp(1.3, 0.5, fx.density);
+    if (st && st.dialogue) L = Math.max(L, 3.2);           // 八咫スタイル: 台詞は約3秒に1カット（コロコロ変えない）
     let nC = Math.round(D / L);
     const maxC = chunks.length + (chunks.length >= 2 && D > 2.0 ? 1 : 0);
     nC = J.clamp(nC, 1, Math.max(1, maxC));
@@ -4066,6 +4092,9 @@ J.plan = (project, audio) => {
         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
+        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || st.speakerLook[ln.speaker]) : null;
+        const spkKey = spkLook && !ln.look ? ln.speaker : null;   // 独自演出の行はそろえる対象から外す
+        if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
         let hold = ov.hold && J.HOLD[ov.hold] ? ov.hold : pickHold(rng, en, fx, history);
@@ -4077,6 +4106,9 @@ J.plan = (project, audio) => {
           weightGrow = UU.weightGrow({ kime, nn, rng, dur });
           if (weightGrow) enter = UU.softEnter(enter, rng);
         }
+        if (spkKey) { const M = SPK[spkKey] || (SPK[spkKey] = { enter, exit, hold }); enter = M.enter; exit = M.exit; hold = M.hold; }
+        const serious = ln.look === 'yataSerious';   // シリアス演出: ぼかしでゆっくり出入り、ゆっくり寄る、飾りなし
+        if (serious) { enter = 'blur'; exit = 'blur'; hold = J.HOLD.drift ? 'drift' : 'still'; }
         const durs = (en2, ex2) => {
           let a = J.clamp(dur * 0.36, 0.12, 0.6);
           if (en2 === 'type') a = J.clamp(nn * 0.055 + 0.1, 0.15, dur * 0.65);
@@ -4090,10 +4122,11 @@ J.plan = (project, audio) => {
           return [a, b];
         };
         let [inDur, outDur] = durs(enter, exit);
+        if (serious) { inDur = Math.min(dur * 0.4, 1.1); outDur = Math.min(dur * 0.3, 0.8); }
         let sch = schemeIdx;
         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
         let LD = J.LAYOUTS[layout];
-        let params = LD.plan(rng, { text: txt, n: nn, W: LW, H: LH, dur }, st);
+        let params = LD.plan(spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
         let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
         let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
         if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
@@ -4103,6 +4136,8 @@ J.plan = (project, audio) => {
         let cam = ov.cam && J.CAMERA[ov.cam] ? ov.cam : pickCam(rng, st, en, fx, LD, emph, history);
         if (UU) cam = UU.cam(li, cam, { kime, emph, rng });
         let camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {};
+        if (spkKey) { const M = SPK[spkKey]; if (M.cam == null) { M.cam = cam; M.treat = treat; M.decor = decor; } cam = M.cam; treat = M.treat; decor = M.decor; treatP = J.TREAT[treat].plan ? J.TREAT[treat].plan(rng, st) : {}; camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {}; }
+        if (serious) { cam = 'push'; camP = J.CAMERA.push.plan ? J.CAMERA.push.plan(rng, st) : {}; decor = []; treat = 'none'; treatP = {}; bg = 'none'; }
         let cutSeed = J.h(lineSeed, k, 17);
         // 統一感: a line that comes back (サビ etc.) is shown exactly as the first time
         const again = UU ? UU.again(li, k, txt) : null;
@@ -4128,7 +4163,7 @@ J.plan = (project, audio) => {
         let techBgP = null;
         if (tech.layout && J.LAYOUTS[tech.layout] && !J.LAYOUTS[tech.layout].special) {
           layout = tech.layout; LD = J.LAYOUTS[layout];
-          try { params = LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, st); } catch (e) {}
+          try { params = LD.plan(J.rng(J.h(lineSeed, k, 91)), { text: txt, n: nn, W: LW, H: LH, dur }, ln.narr && J.narrStyle ? J.narrStyle(st) : st); } catch (e) {}
         }
         if (tech.enter && J.ENTER[tech.enter]) enter = tech.enter;
         if (tech.exit && J.EXIT[tech.exit]) exit = tech.exit;
@@ -4217,7 +4252,7 @@ J.plan = (project, audio) => {
           setPrevExit('cut', 0);
         }
         if (k === 0 && prevCut && prevCut.line !== li && (trans || morph)) firstCrossJoin = { trans, transP, transDur, morph };
-        const cut = makeCut({ text: txt, lineText: ln.text, note: ln.note, line: li, start: cs, end: ce, layout, enter, exit, hold, inDur, outDur, params, decor, scheme: sch, seed: cutSeed, emph, recap: !!u.recap, words: J.chunkText(txt), stagger: LS && LS.stagger != null ? LS.stagger : rng.range(0.025, 0.06),
+        const cut = makeCut({ narr: !!ln.narr, speaker: ln.speaker || null, emphWords: ln.emph, ruby: ln.ruby || null, text: txt, lineText: ln.text, note: ln.note, line: li, start: cs, end: ce, layout, enter, exit, hold, inDur, outDur, params, decor, scheme: sch, seed: cutSeed, emph, recap: !!u.recap, words: J.chunkText(txt), stagger: LS && LS.stagger != null ? LS.stagger : rng.range(0.025, 0.06),
           treat, treatP, bg, bgP: techBgP || (bg === lineBg ? lineBgP : {}), cam, camP, trans, transP, transDur, zone: Z, utext: u.text });
         if ((kime && !isLocalReroll) || (LS && LS.kime)) cut.kime = true;
         if (weightGrow) cut.weightGrow = true;
@@ -4344,6 +4379,7 @@ function makeUnify(lines, C) {
   const pal = i => { const s2 = sec[i]; if (!pals.has(s2)) pals.set(s2, { layout: [], enter: [], exit: [], hold: [], cam: [], decor: [], treat: [], trans: [] }); return pals.get(s2); };
   // keep up to max distinct picks per part; once full, mostly reuse them
   const sticky = (i, g, v, max, rng, fits = () => true, reuse = 0.85) => {
+    if (st && st.dialogue) { max = 1; reuse = 1; }          // 八咫スタイル: パートごとに見せ方を1種類にそろえる
     const P = pal(i)[g];
     if (P.length >= max && rng.chance(reuse)) { const pool = P.filter(k => ok(g, k) && fits(k)); if (pool.length) return rng.pick(pool); }
     if (!P.includes(v) && P.length < max) P.push(v);
@@ -5217,7 +5253,7 @@ class Renderer {
   }
   makeEnv(ctx, plan, cut, sc, o) {
     const W = o.zone ? o.zone.w : plan.W, H = o.zone ? o.zone.h : plan.H;   // 中央を空ける: a cut lives in its side band
-    const env = Object.assign({ ctx, W, H, sc, st: plan.style, fx: plan.fx, fps: plan.fps, cut, plan }, o);
+    const env = Object.assign({ ctx, W, H, sc, st: cut && cut.narr && J.narrStyle ? J.narrStyle(plan.style) : plan.style, fx: plan.fx, fps: plan.fps, cut, plan }, o);
     if (cut) {
       env.pIn = J.clamp(o.lt / Math.max(0.01, cut.inDur));
       env.pOut = cut.outDur > 0 ? J.clamp((o.lt - (cut.dur - cut.outDur)) / cut.outDur) : 0;
@@ -35276,6 +35312,80 @@ reg('tyLineFocus', {
       else env.rrect(L.a - size * 0.14, y - size * 0.64, (L.b - L.a + size * 0.28), size * 1.28, 0, null, q, false, ac, Math.max(1.5, size * 0.03));
     }
     return bb || bbRect(W * 0.3, H * 0.4, W * 0.7, H * 0.6);
+  },
+});
+
+/* ================================================================== 八咫スタイル用（フォーク独自） */
+/* yataCard — 作品紹介のカード。1枚に1回だけ表示し、「｜二人《バディ》」のルビを漢字の上に小さく振る */
+reg('yataCard', {
+  name: '八咫カード（ルビ対応）', tags: ['editorial', 'calm'], ae: 'type', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0] }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = env.cut.params;
+    const txt = String(cut.text).trim().split(/\s+/).join('\n');
+    const ruby = cut.ruby || null;
+    const o = { track: 0.12, lead: ruby ? 2.0 : 1.6 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.8, H * 0.5, o), H * 0.12);
+    const it = Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o);
+    const bb = J.mainDraw(env, it);
+    if (ruby) {
+      const gl = glyphPts(it), chars = gl.map(g => g.ch).join('');
+      const a0 = inE(env, 0.45, 0.15) * outK(env);
+      ruby.forEach(r => {
+        const i = chars.indexOf(r.base);
+        if (i < 0 || a0 <= 0) return;
+        const g0 = gl[i], g1 = gl[i + [...r.base].length - 1];
+        env.draw({ text: r.rt, font: Pm.font, size: size * 0.5, track: 0.04, x: (g0.x + g1.x) / 2, y: Math.min(g0.y, g1.y) - size * 0.74, color: sc.fg, alpha: a0, ghost: false });
+      });
+    }
+    return bb;
+  },
+});
+
+/* yataBigWord — 1語だけデカ文字（歌詞で *相棒* と囲んだ語）。その語は言うタイミングに合わせて出る */
+reg('yataBigWord', {
+  name: '八咫デカ文字', tags: ['pop'], ae: 'pop', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0], small: fontsOf(st, ['body'])[0], key: (cut.emph && cut.emph[0]) || null }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params;
+    const t = String(cut.text).replace(/\s+/g, ''), key = Pm.key, i = key ? t.indexOf(key) : -1;
+    if (i < 0) {
+      const mt = mainLines(t, W, H);
+      return J.mainDraw(env, { text: mt, font: Pm.font, size: Math.min(J.fitSize(mt, Pm.font, W * 0.8, H * 0.5, {}), H * 0.16), x: W / 2, y: H / 2, color: sc.fg });
+    }
+    const pre = t.slice(0, i), post = t.slice(i + key.length);
+    const dur = Math.max(0.5, (cut.end || 0) - (cut.start || 0));
+    const kt = dur * Math.min(0.75, J.glyphCount(pre) / Math.max(1, J.glyphCount(t)));   // 語を言うあたりで出す
+    const out = outK(env);
+    const ps = Math.min(H * 0.075, W * 0.84 / Math.max(1, J.glyphCount(pre) * 1.08));
+    const bb = pre ? J.mainDraw(env, { text: pre, font: Pm.font, size: ps, track: 0.06, x: W / 2, y: H * 0.22, color: sc.sub }) : bbRect(W * 0.3, H * 0.2, W * 0.7, H * 0.25);
+    const e = E.outExpo(J.clamp((env.lt - kt) / 0.28));
+    if (e > 0) {
+      const ks = Math.min(H * 0.38, W * 0.82 / Math.max(1, J.glyphCount(key) * 1.04));
+      env.draw({ text: key, font: Pm.font, size: ks * (0.7 + 0.3 * e), track: 0.02, x: W / 2, y: H * 0.53, color: sc.fg, alpha: e * out, ghost: false });
+      if (post) env.draw({ text: post, font: Pm.font, size: ps, track: 0.06, x: W / 2, y: H * 0.84, color: sc.sub, alpha: e * out, ghost: false });
+    }
+    return bbRect(W * 0.12, H * 0.14, W * 0.88, H * 0.9);
+  },
+});
+
+/* yataSerious — シリアス演出。中央に字間を広く取った文字と、ゆっくり伸びる細い罫線だけ */
+reg('yataSerious', {
+  name: '八咫シリアス', tags: ['calm', 'editorial'], ae: 'blur', w: 0, fits: () => true, treat: 'safe',
+  plan(rng, cut, st) { return { font: fontsOf(st, ['serif'])[0] }; },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params;
+    const txt = String(cut.text).trim().split(/\s+/).join('\n');
+    const o = { track: 0.32, lead: 1.9 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.7, H * 0.4, o), H * 0.085);
+    const bb = J.mainDraw(env, Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o));
+    const k = E.outCubic(J.clamp(env.lt / 2.2)) * outK(env), lw = hair(env);
+    const half = W * 0.32 * k, y0 = bb.y0 - size * 0.9, y1 = bb.y1 + size * 0.9;
+    if (k > 0) {
+      env.line([[W / 2 - half, y0], [W / 2 + half, y0]], sc.sub, lw, 0.7 * k, false);
+      env.line([[W / 2 - half, y1], [W / 2 + half, y1]], sc.sub, lw, 0.7 * k, false);
+    }
+    return bb;
   },
 });
 
