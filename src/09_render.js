@@ -126,7 +126,7 @@ class Renderer {
       { pass: 'A', lag: 0.8 / 24, off: [3.2 * chroma * u, 1.9 * chroma * u] },
       { pass: 'main', lag: 0, off: [0, 0] },
     ];
-    const ghostOn = !(st.cleanFrame && mainCut && /^yata(?:Card|Manga|Return)/.test(mainCut.layout)) && (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
+    const ghostOn = !(st.cleanFrame && mainCut && /^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(mainCut.layout)) && (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
     // モーフ (統一感): during the first moments of a morph cut its lyric is drawn by drawMorph (glyphs glide / melt)
     const MC = !opt.noTrans && !opt.glyphLog && mainCut && mainCut.morph && mainCut.index > 0 ? mainCut : null;
     const mPrev = MC ? plan.cuts[MC.index - 1] : null, mlt = MC ? tq - MC.start : 0;

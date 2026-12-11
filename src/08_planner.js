@@ -293,13 +293,28 @@ J.plan = (project, audio) => {
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
   if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
-  const mangaLines = new Map();
-  let mangaIndex = 0;
-  if (st.mangaLooks) parsed.lines.forEach((ln, i) => {
-    if (ln.speaker !== 'ヒマリ' || ln.look) return;
-    const t = ln.text || '';
-    const cycle = st.mangaLooks[mangaIndex++ % st.mangaLooks.length];
-    mangaLines.set(i, /通常業務に戻/.test(t) ? 'yataReturn' : /起[ー〜～]*き[ー〜～]*ろ/.test(t) ? 'yataMangaBurst' : /車.*壊/.test(t) ? 'yataMangaPunch' : cycle);
+  const mangaLines = new Map(), lastManga = new Map();
+  parsed.lines.forEach((ln, i) => {
+    const family = st.speakerFamily && st.speakerFamily[ln.speaker];
+    const pool = family && st.families && st.families[family];
+    if (!pool || !pool.length) return;
+    if (ln.look) { if (pool.includes(ln.look)) lastManga.set(ln.speaker, ln.look); return; }
+    const t = ln.text || '', n = J.glyphCount(t);
+    if (/通常業務に戻/.test(t)) { mangaLines.set(i, 'yataReturn'); return; }
+    const prior = lastManga.get(ln.speaker);
+    const reaction = /^[あえおうわ][っッー〜～]*[、,！!？?]/.test(t) && n > 5;
+    const emph = /[！!‼]/.test(t);
+    const rank = reaction ? ['mangaPanelPunch','mangaPanelLR','mangaPanelTB'] :
+      n <= 6 ? ['mangaPanelSingle','mangaPanelBurst'] :
+      emph && n <= 13 ? ['mangaPanelBurst','mangaPanelLR','mangaPanelSingle'] :
+      n >= 18 ? ['mangaPanelTB','mangaPanelTriple','mangaPanelLR'] :
+      ['mangaPanelLR','mangaPanelTriple','mangaPanelTB'];
+    const candidates = rank.filter(x => pool.includes(x) && x !== prior && J.LAYOUTS[x]);
+    const r = J.rng(J.h(project.seed, i + 1, 901));
+    const look = candidates.length ? candidates[0] : (pool.filter(x => x !== prior && J.LAYOUTS[x])[0] || pool[0]);
+    // Prefer the strongest match, with reproducible variation among equally suitable compositions.
+    const pick = candidates.length > 1 && !reaction && r.chance(0.35) ? candidates[1] : look;
+    mangaLines.set(i, pick); lastManga.set(ln.speaker, pick);
   });
   const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
   const title = project.title || parsed.meta.ti || '';
@@ -457,7 +472,7 @@ J.plan = (project, audio) => {
     nC = J.clamp(nC, 1, Math.max(1, maxC));
     const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'lockedCuts', 'keptCuts', 'seed', 'reroll', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime'].includes(k2));
     const kime = !!(U && U.kime.has(li) && !ov.cuts);
-    if (ov.single || kime) nC = 1;
+    if (ov.single || kime || /^mangaPanel/.test(ln.look || mangaLines.get(li) || ov.layout || '')) nC = 1;
     if (zones) nC = Math.max(1, Math.min(nC, Math.floor(chunks.length / 2)));   // 中央を空ける: each cut is split in two, so keep ≥ 2 words per cut
     // カット数の指定 (per line): exactly that many cuts — chunks are split further when the line has fewer
     const fixedN = ov.cuts > 0 ? Math.min(12, ov.cuts | 0) : 0;
@@ -547,7 +562,7 @@ J.plan = (project, audio) => {
         let sch = schemeIdx;
         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
         let LD = J.LAYOUTS[layout];
-        let params = LD.plan(spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
+        let params = LD.plan(LD.mangaFamily ? J.rng(J.h(lineSeed, k, 902)) : spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
         let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
         let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
         if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
@@ -764,14 +779,14 @@ J.plan = (project, audio) => {
     for (const c of plan.cuts) {
       for (const part of [c, c.companion].filter(Boolean)) {
         part.decor = []; part.bg = 'none'; part.bgP = {};
-        if (/^yata(?:Card|Manga|Return)/.test(part.layout)) {
+        if (/^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(part.layout)) {
           part.treat = 'none'; part.treatP = {}; part.cam = 'push'; part.camP = {};
           part.hold = 'still'; part.enter = 'cut'; part.inDur = 0.12;
           part.exit = 'cut'; part.outDur = 0; part.trans = null; part.morph = null;
         }
       }
     }
-    plan.events = plan.events.filter(e => !plan.cuts.some(c => /^yata(?:Card|Manga|Return)/.test(c.layout) && e.t < c.end && e.t + e.dur > c.start));
+    plan.events = plan.events.filter(e => !plan.cuts.some(c => /^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(c.layout) && e.t < c.end && e.t + e.dur > c.start));
   }
   plan.events.sort((a, b) => a.t - b.t);
   plan.energy = audio && audio.energy ? audio.energy : null;

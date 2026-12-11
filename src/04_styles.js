@@ -152,7 +152,8 @@ J.STYLES = {
     decor: {}, hud: false, glow: 0,
     safe: true, dialogue: true, cleanFrame: true,
     speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },
-    mangaLooks: ['panels', 'yataMangaBurst', 'yataMangaSplit', 'yataMangaBands', 'yataMangaPunch'],   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+    speakerFamily: { 'ヒマリ': 'mangaPanels' },
+    families: { mangaPanels: ['mangaPanelSingle', 'mangaPanelLR', 'mangaPanelTB', 'mangaPanelTriple', 'mangaPanelBurst', 'mangaPanelPunch'] },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
     narrSpeakers: ['カード'],
     narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },

@@ -1410,7 +1410,7 @@ reg('panels', {
   name: 'コマ割り', tags: ['pop', 'graphic', 'emotional'], w: 0.9, emph: 1.4, enterBias: { pop: 1.4, zoom: 1.3, slice: 1.2 }, fits: n => n >= 2 && n <= 18, busy: true, treat: 'safe',
   plan: (rng, cut, st) => { const k = cut.n >= 6 ? 3 : 2; return { chunks: splitK(cut.text, k, 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), acc: rng.int(0, 2), fx: rng.pick(['focus', 'tone', 'focus', 'none']), slant: rng.range(5, 11), widths: [rng.range(0.8, 1.25), rng.range(0.8, 1.25), rng.range(0.8, 1.25)] }; },
   render(env) {
-    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = p.axis === 'rows' ? true : p.axis === 'cols' ? false : isPort(env);
     const ltr = !port && J.isLatinText && J.isLatinText(env.cut.text);   // Latin lyrics read left → right
     let ch = p.chunks && p.chunks.length ? p.chunks : splitK(env.cut.text, 2, 2);
     const k = ch.length;
@@ -1436,7 +1436,7 @@ reg('panels', {
     const stag = Math.max(0.01, env.cut.stagger || 0.04);
     let bb = null;
     polys.forEach((poly, i) => {
-      const d = 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / 0.3));
+      const d = p.mangaFamily ? Math.min(0.06, env.cut.dur * 0.06) + i * Math.min(0.16, env.cut.dur * 0.12) : 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / (p.mangaFamily ? Math.min(0.3, Math.max(0.04, env.cut.dur * 0.22)) : 0.3)));
       if (e <= 0) return;
       // wipe along the reading direction
       let rev = poly;
@@ -1453,7 +1453,7 @@ reg('panels', {
       const c0 = vert ? strip(ch[i]) : ch[i], cn = J.glyphCount(c0);
       let txt = c0, size = J.fitSize(c0, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 });
       if (cn >= 4) { const t2 = brk(c0, Math.ceil(cn / 2)), s2 = J.fitSize(t2, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 }); if (s2 > size * 1.15) { txt = t2; size = s2; } }
-      size = Math.min(size, u * 0.24);
+      size = Math.min(size, u * (p.mangaFamily && k === 1 ? 0.33 : 0.24));
       if (accent) env.poly(rev, sc.ink, out, false);
       if (env.pass === 'main' && out > 0) {
         ctx.save(); pathOf(ctx, rev); ctx.clip();
@@ -1479,6 +1479,58 @@ reg('panels', {
     return bb || box(m, m, W - m, H - m);
   },
 });
+
+
+/* 漫画コマファミリー: 元の panels の描画（斜め枠・白黒反転・縦書き・トーン・集中線）を共有する。
+   意味の境界が足りなければコマ数を減らし、文字を機械的に分割しない。 */
+function mangaChunks(text, count, punch) {
+  const t = String(text || '').trim();
+  if (count <= 1 || !t) return [t];
+  const chars = [...t], n = chars.length;
+  const pause = [];
+  for (let i = 1; i < n; i++) {
+    if (/[、。！？!?‼…]/.test(chars[i - 1]) && !isBad(chars[i])) pause.push(i);
+  }
+  if (punch && pause.length && pause[0] <= Math.max(4, n * 0.4))
+    return [chars.slice(0, pause[0]).join('').trim(), chars.slice(pause[0]).join('').trim()];
+  const bounds = new Set(pause);
+  for (const i of segBounds(t)) if (i > 0 && i < n && !isBad(chars[i]) && !(J.isOpenPunct && J.isOpenPunct(chars[i-1]))) bounds.add(i);
+  // Preserve existing whitespace and avoid forcing a boundary inside a word.
+  const cuts = [], available = [...bounds].sort((a,b) => a-b);
+  for (let j=1; j<count; j++) {
+    const low = cuts.length ? cuts[cuts.length-1] : 0;
+    const possible = available.filter(i => i > low && i < n);
+    if (!possible.length) break;
+    const target = n*j/count;
+    const best = possible.reduce((a,b) => Math.abs(b-target) - (pause.includes(b)?2:0) < Math.abs(a-target) - (pause.includes(a)?2:0) ? b : a);
+    cuts.push(best);
+  }
+  let last = 0;
+  return [...cuts,n].map(i => { const s=chars.slice(last,i).join('').trim(); last=i; return s; }).filter(Boolean);
+}
+const mangaDefs = [
+  ['mangaPanelSingle','漫画コマ・1コマ',1,'auto','none'],
+  ['mangaPanelLR','漫画コマ・左右2コマ',2,'cols','tone'],
+  ['mangaPanelTB','漫画コマ・上下2コマ',2,'rows','tone'],
+  ['mangaPanelTriple','漫画コマ・3コマ',3,'auto','tone'],
+  ['mangaPanelBurst','漫画コマ・集中線',1,'auto','focus'],
+  ['mangaPanelPunch','漫画コマ・オチ',2,'auto','focus'],
+];
+const mangaBase = J.LAYOUTS.panels;
+for (const [id,name,count,axis,fx] of mangaDefs) {
+  reg(id, Object.assign({}, mangaBase, {
+    name, w: 0, yataOnly: true, mangaFamily: true, fits: n=>n>=1, treat:false,
+    plan(rng, cut, st) {
+      const chunks = mangaChunks(cut.text, count, id === 'mangaPanelPunch');
+      const k = chunks.length;
+      const widths = Array.from({length:k},()=>rng.range(0.8,1.25));
+      if (id === 'mangaPanelPunch' && k > 1) { widths[0]=0.65; widths[k-1]=1.55; }
+      const acc = id === 'mangaPanelPunch' ? k-1 : rng.int(0,k-1);
+      const font = rng.pick(fontsOf(st,['display']));
+      return { chunks,font,acc,fx,axis,widths,slant:rng.range(5,11),mangaFamily:true };
+    },
+  }));
+}
 
 /* ======================================================================
    22  filmstrip — フィルム

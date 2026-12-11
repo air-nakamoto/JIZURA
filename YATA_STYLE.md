@@ -49,3 +49,7 @@
 - `@yataMangaBurst` `@yataMangaSplit` `@yataMangaBands` `@yataMangaPunch` `@yataReturn` で個別指定可能。
 - 八咫のみ HUD、ランダム装飾、背景グラフィックを停止。カードの発光を抑え文字を大きくする。
 - 元の LRC・音声は変更しない。実際の映像書き出しは未確認。
+
+## 漫画コマファミリー拡張（試作）
+
+元の `panels` の描画を共有する6種類。1コマ `mangaPanelSingle`、左右 `mangaPanelLR`（日本語は右から）、上下 `mangaPanelTB`、3コマ `mangaPanelTriple`、集中線 `mangaPanelBurst`、オチ `mangaPanelPunch`。意味の境界が足りない場合はコマ数を減らす。ヒマリは台詞の長さ・句読点に応じて選び、直前と同じ種類を避ける。種と行番号で再現可能。八咫スタイルで `話者@mangaPanelLR：台詞` のように他の話者にも指定できる。既存のカット編集のレイアウト選択にも表示される。旧 v5 レイアウトも互換用に残す。通常業務は `yataReturn`。他の演出は意図的に変更しないが、シードによる最終映像の一致は未検証。
