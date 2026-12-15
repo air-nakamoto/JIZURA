@@ -1,0 +1,862 @@
+--- base
++++ v11
+@@ -1186,9 +1186,11 @@
+     fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },   // 台詞はゴシック
+     texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
+     bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
+-    decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
+-    safe: true, dialogue: true,
+-    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
++    decor: {}, hud: false, glow: 0,
++    safe: true, dialogue: true, cleanFrame: true,
++    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },
++    speakerFamily: { 'ヒマリ': 'mangaPanels' },
++    families: { mangaPanels: ['mangaPanelSingle', 'mangaPanelLR', 'mangaPanelTB', 'mangaPanelTriple', 'mangaPanelBurst', 'mangaPanelPunch'] },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+     narrSpeakers: ['カード'],
+     narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
+   },
+@@ -3019,6 +3021,29 @@
+   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
+   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
+   if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
++  const mangaLines = new Map(), lastManga = new Map();
++  parsed.lines.forEach((ln, i) => {
++    const family = st.speakerFamily && st.speakerFamily[ln.speaker];
++    const pool = family && st.families && st.families[family];
++    if (!pool || !pool.length) return;
++    if (ln.look) { if (pool.includes(ln.look)) lastManga.set(ln.speaker, ln.look); return; }
++    const t = ln.text || '', n = J.glyphCount(t);
++    if (/通常業務に戻/.test(t)) { mangaLines.set(i, 'yataReturn'); return; }
++    const prior = lastManga.get(ln.speaker);
++    const reaction = /^[あえおうわ][っッー〜～]*[、,！!？?]/.test(t) && n > 5;
++    const emph = /[！!‼]/.test(t);
++    const rank = reaction ? ['mangaPanelPunch','mangaPanelLR','mangaPanelTB'] :
++      n <= 6 ? ['mangaPanelSingle','mangaPanelBurst'] :
++      emph && n <= 13 ? ['mangaPanelBurst','mangaPanelLR','mangaPanelSingle'] :
++      n >= 18 ? ['mangaPanelTB','mangaPanelTriple','mangaPanelLR'] :
++      ['mangaPanelLR','mangaPanelTriple','mangaPanelTB'];
++    const candidates = rank.filter(x => pool.includes(x) && x !== prior && J.LAYOUTS[x]);
++    const r = J.rng(J.h(project.seed, i + 1, 901));
++    const look = candidates.length ? candidates[0] : (pool.filter(x => x !== prior && J.LAYOUTS[x])[0] || pool[0]);
++    // Prefer the strongest match, with reproducible variation among equally suitable compositions.
++    const pick = candidates.length > 1 && !reaction && r.chance(0.35) ? candidates[1] : look;
++    mangaLines.set(i, pick); lastManga.set(ln.speaker, pick);
++  });
+   const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
+   const title = project.title || parsed.meta.ti || '';
+   const artist = project.artist || parsed.meta.ar || '';
+@@ -3047,7 +3072,7 @@
+     version: 1, generator: 'JIZURA', appVersion: '0.14.0', title, artist, W, H, fps: project.fps || 24,
+     duration: tm.duration, styleKey: project.style, style: st, fx, seed: project.seed,
+     lines: [], cuts: [], events: [], beats: audio && audio.beats ? audio.beats.slice() : [],
+-    hud: fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
++    hud: st.cleanFrame ? false : fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
+     keyBg: J.keyMode ? J.keyMode(project) : null,   // 'green' | 'black' | null — 合成用の背景
+     centerFree: !!zones, zones,
+     typeset: !!project.typeset, unify: !!project.unify || !!(st && st.dialogue),   // 八咫スタイル: 統一感は常にオン
+@@ -3175,7 +3200,7 @@
+     nC = J.clamp(nC, 1, Math.max(1, maxC));
+     const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'lockedCuts', 'keptCuts', 'seed', 'reroll', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime'].includes(k2));
+     const kime = !!(U && U.kime.has(li) && !ov.cuts);
+-    if (ov.single || kime) nC = 1;
++    if (ov.single || kime || /^mangaPanel/.test(ln.look || mangaLines.get(li) || ov.layout || '')) nC = 1;
+     if (zones) nC = Math.max(1, Math.min(nC, Math.floor(chunks.length / 2)));   // 中央を空ける: each cut is split in two, so keep ≥ 2 words per cut
+     // カット数の指定 (per line): exactly that many cuts — chunks are split further when the line has fewer
+     const fixedN = ov.cuts > 0 ? Math.min(12, ov.cuts | 0) : 0;
+@@ -3231,8 +3256,8 @@
+         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
+         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
+         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
+-        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || st.speakerLook[ln.speaker]) : null;
+-        const spkKey = spkLook && !ln.look ? ln.speaker : null;   // 独自演出の行はそろえる対象から外す
++        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || mangaLines.get(li) || st.speakerLook[ln.speaker]) : null;
++        const spkKey = spkLook && !ln.look ? (ln.speaker === 'ヒマリ' ? ln.speaker + ':' + spkLook : ln.speaker) : null;   // 独自演出の行はそろえる対象から外す
+         if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
+         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
+         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
+@@ -3265,7 +3290,7 @@
+         let sch = schemeIdx;
+         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
+         let LD = J.LAYOUTS[layout];
+-        let params = LD.plan(spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
++        let params = LD.plan(LD.mangaFamily ? J.rng(J.h(lineSeed, k, 902)) : spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
+         let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
+         let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
+         if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
+@@ -3478,6 +3503,19 @@
+     if (c.layout === 'interlude') { c.params = Object.assign({}, c.params, { showTitle: false }); return; }   // no lyric: the whole frame
+     c.zone = zoneOf(c.line);
+   });
++  if (st.cleanFrame) {
++    for (const c of plan.cuts) {
++      for (const part of [c, c.companion].filter(Boolean)) {
++        part.decor = []; part.bg = 'none'; part.bgP = {};
++        if (/^(?:yata(?:Card|Manga|Return|Trailer)|mangaPanel)/.test(part.layout)) {
++          part.treat = 'none'; part.treatP = {}; part.cam = 'push'; part.camP = {};
++          part.hold = 'still'; part.enter = 'cut'; part.inDur = 0.12;
++          part.exit = 'cut'; part.outDur = 0; part.trans = null; part.morph = null;
++        }
++      }
++    }
++    plan.events = plan.events.filter(e => !plan.cuts.some(c => /^(?:yata(?:Card|Manga|Return|Trailer)|mangaPanel)/.test(c.layout) && e.t < c.end && e.t + e.dur > c.start));
++  }
+   plan.events.sort((a, b) => a.t - b.t);
+   plan.energy = audio && audio.energy ? audio.energy : null;
+   plan.energyRate = audio && audio.energyRate ? audio.energyRate : 0;
+@@ -3726,7 +3764,7 @@
+   const cands = [];
+   for (const k of J.LAYOUT_ORDER) {
+     const L = J.LAYOUTS[k];
+-    if (!en.layout[k] || !L.fits(n)) continue;
++    if (!en.layout[k] || L.yataOnly || !L.fits(n)) continue;
+     let w = wkey(st.bias.layout, k, L.w ?? 1) * novelty(history, 'layout', k);
+     if (portrait) w *= L.portrait != null ? L.portrait : wkey(PORTRAIT_W, k, 1);
+     if (emph && L.emph) w *= L.emph;
+@@ -3791,6 +3829,7 @@
+   return { id: k, seed: rng.int(1, 1e9), n: rng.int(1, 3) + (k === 'shapes' ? 3 : 0) + (k === 'sparks' ? 4 : 0), right: rng.chance(0.5), low: rng.chance(0.5), accent: rng.chance(0.4), corner: rng.chance(0.5), big: rng.chance(0.4), mode: rng.pick(['count', 'index']), from: rng.int(0, 20), to: rng.int(30, 999), v: rng.int(0, 5), r: rng() };
+ }
+ function pickDecor(rng, st, en, fx, layout, history = []) {
++  if (st.cleanFrame) return [];
+   const count = Math.round(fx.decor * 2.8 * rng.range(0.45, 1.15));
+   const recent = new Set(history.slice(-2).flatMap(h => h.decor || []));
+   const LD = J.LAYOUTS[layout] || {};
+@@ -4091,6 +4130,28 @@
+   return t < c.end ? c : null;
+ };
+ 
++/* Local preview v5: speaker colors from YouTube版 映像編集ルール (試作配色). */
++const YATA_SPEAKER_COLORS = {
++  'ヒマリ': {bg:'#1C121B',fg:'#FFEAF3',sub:'#B67A94',accent:'#FFA8C8',accent2:'#FFEAF3',ink:'#593449',dim:'#33202D',ghostA:'#FFA8C8',ghostB:'#FFEAF3',halo:'#38232F'},
++  'トーワ': {bg:'#0F1825',fg:'#E5EFFF',sub:'#6486AE',accent:'#5AA0FF',accent2:'#E5EFFF',ink:'#243F60',dim:'#172A43',ghostA:'#5AA0FF',ghostB:'#E5EFFF',halo:'#1C304B'},
++};
++J.yataSpeakerColor=(plan,cut)=> plan && plan.styleKey==='yata' && cut && !cut.narr && !/^(?:yata(?:Card|Serious|Trailer)|title|interlude)/.test(cut.layout) ? YATA_SPEAKER_COLORS[cut.speaker] || null : null;
++const yataMixHex=(a,b,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-k)+parseInt(b.slice(i,i+2),16)*k).toString(16).padStart(2,'0')).join('');
++const yataScheme=(plan,cut)=>{
++  const st=plan.style,base=st.schemes[cut ? cut.scheme % st.schemes.length : 0] || st.schemes[0];
++  const color=J.yataSpeakerColor(plan,cut);return color?Object.assign({},base,color):base;
++};
++function yataBackground(plan,cut,t,sc){
++  const color=J.yataSpeakerColor(plan,cut);if(!color)return null;
++  const prev=plan.cuts[cut.index-1],next=plan.cuts[cut.index+1];
++  const p=prev && Math.abs(prev.end-cut.start)<.08 ? J.yataSpeakerColor(plan,prev):null;
++  const n=next && Math.abs(next.start-cut.end)<.08 ? J.yataSpeakerColor(plan,next):null;
++  const base=plan.style.schemes[cut.scheme%plan.style.schemes.length]||plan.style.schemes[0];
++  const d=Math.min(.32,cut.dur*.3),a=J.smooth(0,1,(t-cut.start)/Math.max(.01,d));
++  const b=n?1:J.smooth(0,1,(cut.end-t)/Math.max(.01,d));
++  const from=p||{bg:base.bg,halo:base.bg};
++  return {bg:yataMixHex(base.bg,yataMixHex(from.bg,sc.bg,a),b),halo:yataMixHex(base.bg,yataMixHex(from.halo,sc.halo,a),b),alpha:(p?1:a)*b};
++}
+ class Renderer {
+   constructor() {
+     this.scratch = mk(2, 2); this.small = mk(2, 2); this.tiny = mk(2, 2);
+@@ -4140,7 +4201,8 @@
+     const clock = J.komaOf(fx) > 0 ? stepDur : 1 / 24;
+     const tq = Math.floor(t / stepDur + 1e-6) * stepDur;
+     const mainCut = J.cutAt(plan, tq);
+-    const sc = st.schemes[mainCut ? mainCut.scheme % st.schemes.length : 0] || st.schemes[0];
++    const sc = yataScheme(plan,mainCut);
++    const speakerBg = yataBackground(plan,mainCut,tq,sc);
+     const allowFilter = this.filterOK && !opt.fast;
+     if (J.setLang) J.setLang(plan.lang || 'ja');           // faces follow the plan's lyric language
+     if (J.setTypeset) J.setTypeset(plan.typeset);          // 文字整列
+@@ -4153,11 +4215,22 @@
+     const key = plan.keyBg && J.KEY_BG && J.KEY_BG[plan.keyBg] ? plan.keyBg : null;   // 合成用: white-on-black, finished in keyFinish()
+     if (key && !opt.transparent) { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H); }
+     else if (!opt.transparent) {
+-      ctx.fillStyle = sc.bg; ctx.fillRect(0, 0, W, H);
++      ctx.fillStyle = speakerBg ? speakerBg.bg : sc.bg; ctx.fillRect(0, 0, W, H);
+       const g = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+       const lift = J.lum(sc.bg) < 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.10)';
+-      g.addColorStop(0, lift); g.addColorStop(1, 'rgba(0,0,0,0)');
++      g.addColorStop(0, speakerBg ? speakerBg.halo : lift); g.addColorStop(1, 'rgba(0,0,0,0)');
+       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
++      if(speakerBg){
++        // Low-contrast, stationary texture: no strobing or animated brightness.
++        ctx.save();ctx.globalAlpha=.065*speakerBg.alpha;ctx.fillStyle=sc.accent;ctx.strokeStyle=sc.accent;
++        const spacing=Math.min(W,H)*.034;
++        if(mainCut.speaker==='ヒマリ'){
++          for(let y=spacing*.5;y<H;y+=spacing)for(let x=spacing*.5;x<W;x+=spacing){ctx.beginPath();ctx.arc(x,y,spacing*.075,0,Math.PI*2);ctx.fill();}
++        } else {
++          ctx.lineWidth=Math.max(.6,spacing*.035);ctx.beginPath();for(let x=-H;x<W+H;x+=spacing*2){ctx.moveTo(x,0);ctx.lineTo(x-H*.45,H);}ctx.stroke();
++        }
++        ctx.restore();
++      }
+       const paperAmt = (sc.paper ? 1 : st.texture.paper || 0) * (fx.texture ?? 0.6);
+       if (paperAmt > 0.02) {
+         ctx.globalCompositeOperation = J.lum(sc.bg) < 0.4 ? 'screen' : 'multiply';
+@@ -4202,7 +4275,7 @@
+       { pass: 'A', lag: 0.8 / 24, off: [3.2 * chroma * u, 1.9 * chroma * u] },
+       { pass: 'main', lag: 0, off: [0, 0] },
+     ];
+-    const ghostOn = (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
++    const ghostOn = !J.yataSpeakerColor(plan,mainCut) && !(st.cleanFrame && mainCut && /^(?:yata(?:Card|Manga|Return|Trailer)|mangaPanel)/.test(mainCut.layout)) && (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
+     // モーフ (統一感): during the first moments of a morph cut its lyric is drawn by drawMorph (glyphs glide / melt)
+     const MC = !opt.noTrans && !opt.glyphLog && mainCut && mainCut.morph && mainCut.index > 0 ? mainCut : null;
+     const mPrev = MC ? plan.cuts[MC.index - 1] : null, mlt = MC ? tq - MC.start : 0;
+@@ -4231,7 +4304,7 @@
+       if (morphOn && cut0 !== mainCut) continue;
+       // 中央を空ける: the cut in its band, and its companion (echo / whole line / decorations) in the other band
+       for (const cut of plan.centerFree && cut0.companion ? [cut0, cut0.companion] : [cut0]) {
+-      const csc = st.schemes[cut.scheme % st.schemes.length] || st.schemes[0];
++      const csc = yataScheme(plan,cut);
+       const lt = tp - cut.start;
+       const X = LX || ctx;
+       const Z = plan.centerFree && cut.zone ? cut.zone : null;
+@@ -4277,7 +4350,7 @@
+         const A = this.ensure(this.transA || (this.transA = mk(2, 2)), cw, ch), B = this.ensure(this.transB || (this.transB = mk(2, 2)), cw, ch);
+         const bx = B.getContext('2d'); bx.setTransform(1, 0, 0, 1, 0, 0); bx.globalCompositeOperation = 'copy'; bx.drawImage(ctx.canvas, 0, 0); bx.globalCompositeOperation = 'source-over';
+         this.frame(A.getContext('2d'), plan, Math.max(prev.start, prev.end - 1e-3), Object.assign({}, opt, { noTrans: true, noPost: true, noHud: true }));
+-        const psc = st.schemes[prev.scheme % st.schemes.length] || st.schemes[0];
++        const psc = yataScheme(plan,prev);
+         ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+         try { J.TRANS[mainCut.trans].draw(ctx, A, B, J.clamp(lt / dur), { cw, ch, sc, scPrev: psc, st, P: mainCut.transP || {}, step, t, scale, allowFilter, seed: mainCut.seed | 0, tmp: (w, h) => this.ensure(this.transC || (this.transC = mk(2, 2)), w, h) }); }
+         catch (e) { console.warn('trans', mainCut.trans, e); }
+@@ -4577,7 +4650,7 @@
+       if (guard) guard.end();
+     }
+     // bloom
+-    const glow = (st.glow || 0.6) * 0.5 * (fx.texture ?? 0.6);
++    const glow = (st.glow ?? 0.6) * 0.5 * (fx.texture ?? 0.6);
+     if (!opt.fast && allowFilter && glow > 0.05 && !opt.transparent) {
+       const sw = Math.round(cw / 4), sh = Math.round(ch / 4);
+       const Sm = this.ensure(this.small, sw, sh), sx = Sm.getContext('2d');
+@@ -21436,8 +21509,8 @@
+         env.blob(pts, plate, 1, false);
+         const tx = cx + p.tail * w * 0.34, ty = cy + h / 2;
+         [[0.45, 0.2], [0.85, 0.12], [1.15, 0.07]].forEach(([d, r]) => env.circle(tx + p.tail * size * d * 0.8, ty + size * d * 0.75, size * r * 1.4, plate, null, 0, 1, false));
+-      } else if (fill) env.poly(B.pts, plate, 1, false);
+-      else env.line(closeLoop(B.pts), sc.fg, Math.max(3, size * 0.05), 1, false);
++      } else if (fill) { env.poly(B.pts, plate, 1, false); if(J.yataSpeakerColor(env.plan,env.cut)) env.line(closeLoop(B.pts), sc.accent, Math.max(3,size*.05),1,false); }
++      else env.line(closeLoop(B.pts), J.yataSpeakerColor(env.plan,env.cut)?sc.accent:sc.fg, Math.max(3, size * 0.05), 1, false);
+     }
+     const bb = J.mainDraw(env, { text, font: p.font, size, x: cx, y: cy + size * 0.02, track: 0.02, lead: 1.2, color: tcol });
+     ctx.restore();
+@@ -21986,7 +22059,7 @@
+   name: 'コマ割り', tags: ['pop', 'graphic', 'emotional'], w: 0.9, emph: 1.4, enterBias: { pop: 1.4, zoom: 1.3, slice: 1.2 }, fits: n => n >= 2 && n <= 18, busy: true, treat: 'safe',
+   plan: (rng, cut, st) => { const k = cut.n >= 6 ? 3 : 2; return { chunks: splitK(cut.text, k, 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), acc: rng.int(0, 2), fx: rng.pick(['focus', 'tone', 'focus', 'none']), slant: rng.range(5, 11), widths: [rng.range(0.8, 1.25), rng.range(0.8, 1.25), rng.range(0.8, 1.25)] }; },
+   render(env) {
+-    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
++    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = p.axis === 'rows' ? true : p.axis === 'cols' ? false : isPort(env);
+     const ltr = !port && J.isLatinText && J.isLatinText(env.cut.text);   // Latin lyrics read left → right
+     let ch = p.chunks && p.chunks.length ? p.chunks : splitK(env.cut.text, 2, 2);
+     const k = ch.length;
+@@ -22011,14 +22084,27 @@
+     }
+     const stag = Math.max(0.01, env.cut.stagger || 0.04);
+     let bb = null;
++    // Yata motion: separate each panel's entrance from its readable hold.
++    // A longer line reveals its panels progressively; the earlier panels stay visible.
++    const moving = p.mangaFamily && env.cut.speaker === 'ヒマリ';
++    const dur = Math.max(.08, env.cut.dur);
++    const weights = ch.map(c => Math.max(2, J.glyphCount(c)));
++    const totalWeight = weights.reduce((a,b)=>a+b,0);
++    const revealSpan = Math.max(0, Math.min(dur*.65,dur-.65));
++    const emphasisTime = Math.max(.32, dur*.60);
+     polys.forEach((poly, i) => {
+-      const d = 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / 0.3));
+-      if (e <= 0) return;
++      const d = p.mangaFamily ? Math.min(0.06, env.cut.dur * 0.06) + i * Math.min(0.16, env.cut.dur * 0.12) : 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / (p.mangaFamily ? Math.min(0.3, Math.max(0.04, env.cut.dur * 0.22)) : 0.3)));
++      const cue = moving ? (i===0 ? 0 : revealSpan * weights.slice(0,i).reduce((a,b)=>a+b,0) / totalWeight) : d;
++      const enterLen = Math.max(.07,Math.min(.32,dur*.16));
++      const local = env.lt-cue;
++      const q = J.clamp(local/enterLen);
++      const reveal = moving ? E.outCubic(q) : e;
++      if (reveal <= 0) return;
+       // wipe along the reading direction
+       let rev = poly;
+-      if (e < 1) {
++      if (reveal < 1) {
+         const xs = poly.map(q => (port ? q[1] : ltr ? q[0] : -q[0])), lo = Math.min(...xs), hi = Math.max(...xs);
+-        rev = clipHalf(poly, port ? 0 : ltr ? 1 : -1, port ? 1 : 0, lo + (hi - lo) * e);
++        rev = clipHalf(poly, port ? 0 : ltr ? 1 : -1, port ? 1 : 0, lo + (hi - lo) * reveal);
+       }
+       if (rev.length < 3) return;
+       const accent = i === p.acc % k;
+@@ -22028,16 +22114,38 @@
+       const vert = ih > iw * 1.25 && !hasLatin(ch[i]);
+       const c0 = vert ? strip(ch[i]) : ch[i], cn = J.glyphCount(c0);
+       let txt = c0, size = J.fitSize(c0, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 });
+-      if (cn >= 4) { const t2 = brk(c0, Math.ceil(cn / 2)), s2 = J.fitSize(t2, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 }); if (s2 > size * 1.15) { txt = t2; size = s2; } }
+-      size = Math.min(size, u * 0.24);
++      if (cn >= 4) {
++        // In the manga family, do not split a word merely to enlarge lettering.
++        const t2 = p.mangaFamily ? c0.replace(/([、。！？!?‼])(?=[^、。！？!?‼\s])/g,'$1\n') : brk(c0, Math.ceil(cn / 2));
++        const s2 = J.fitSize(t2, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 });
++        if (t2 !== c0 && s2 > size * 1.15) { txt = t2; size = s2; }
++      }
++      size = Math.min(size, u * (p.mangaFamily && k === 1 ? 0.33 : 0.24));
++      // Physical comic panel motion: slide in, overshoot gently, then settle.
++      // No flicker, repeated shaking, or full-screen flashes.
++      const settle = moving ? E.outBack(q,1.25) : 1;
++      const impact = moving && (p.fx==='focus' || accent);
++      const isPunch = env.cut.layout==='mangaPanelPunch' && i===k-1;
++      const follow = moving ? J.smooth(0,1,local/Math.max(.35,dur-cue)) : 0;
++      const hitAt = Math.max(cue+enterLen+.12,emphasisTime);
++      const hitT = (env.lt-hitAt)/Math.min(.52,Math.max(.22,dur*.20));
++      const hit = impact && hitT>0 && hitT<1 ? Math.sin(Math.PI*hitT)**2 : 0;
++      const frameScale = moving ? (impact ? .77 : .86) + (impact ? .23 : .14)*settle + .012*follow : 1;
++      const slip = moving ? (1-E.outCubic(q))*u*(impact?.13:.19) : 0;
++      ctx.save();
++      if(moving){
++        ctx.translate(cx+(port?0:(ltr?-1:1)*slip),cy+(port?-slip:0));
++        ctx.rotate((1-q)*(i%2?-1:1)*.035);
++        ctx.scale(frameScale,frameScale);ctx.translate(-cx,-cy);
++      }
+       if (accent) env.poly(rev, sc.ink, out, false);
+       if (env.pass === 'main' && out > 0) {
+         ctx.save(); pathOf(ctx, rev); ctx.clip();
+         if (accent && p.fx === 'focus') {
+           const R0 = Math.hypot(pw, ph), rin = size * (vert ? 0.9 : 0.75) + Math.max(0, (vert ? J.glyphCount(txt) * size : meas(txt, p.font, size).w) * 0.35);
+           for (let j = 0; j < 48; j++) {
+-            const ang = (j / 48 + J.r(env.cut.seed, j, 61) * 0.01) * J.TAU, r1 = rin * (1 + J.r(env.cut.seed, j, 62) * 0.5);
+-            env.line([[cx + Math.cos(ang) * R0, cy + Math.sin(ang) * R0], [cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1]], onCol(sc, sc.ink), 1 + J.r(env.cut.seed, j, 63) * 2.5, 0.22 * out, false);
++            const ang = (j / 48 + J.r(env.cut.seed, j, 61) * 0.01) * J.TAU, r1 = rin * (1 + J.r(env.cut.seed, j, 62) * 0.5) * (moving ? 1.12-.19*E.outCubic(q)-.10*hit : 1);
++            env.line([[cx + Math.cos(ang) * R0, cy + Math.sin(ang) * R0], [cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1]], onCol(sc, sc.ink), 1 + J.r(env.cut.seed, j, 63) * (moving ? 4 : 2.5), (moving ? .29+.12*hit : .22) * out, false);
+           }
+         }
+         if (!accent && p.fx === 'tone' && i === (p.acc + 1) % k) {
+@@ -22045,16 +22153,135 @@
+         }
+         ctx.restore();
+       }
+-      env.line(closeLoop(rev), sc.fg, lw, out, false);
++      env.line(closeLoop(rev), J.yataSpeakerColor(env.plan,env.cut) ? sc.accent : sc.fg, lw, out, false);
+       ctx.save(); pathOf(ctx, rev); ctx.clip();
+       const it = vert ? { text: txt, font: p.font, size, x: cx, y: cy, vertical: true, color: accent ? onCol(sc, sc.ink) : sc.fg, mi: (d + 0.08) / stag }
+         : { text: txt, font: p.font, size, x: cx, y: cy, lead: 1.15, color: accent ? onCol(sc, sc.ink) : sc.fg, mi: (d + 0.08) / stag };
++      if(moving){
++        const tq = J.clamp((local-.025)/Math.max(.06,enterLen*.95));
++        const landing = E.outBack(tq,impact?1.6:1.05);
++        // Impact lettering gets a distinct landing; the frame clips it safely.
++        it.size *= .72+.28*landing+(impact?.038:.014)*follow+(isPunch?.13:.075)*hit;
++        it.y += (1-E.outCubic(tq))*u*(impact?.045:.025);
++        it.alpha = E.outCubic(tq); it.mi=0; it.enter='cut'; it.hold='still'; it.exit='cut'; it.plain=true;
++      }
+       bb = J.unionBB(bb, J.mainDraw(env, it));
++      ctx.restore();
+       ctx.restore();
+     });
+     return bb || box(m, m, W - m, H - m);
+   },
+ });
++
++
++/* 漫画コマファミリー: 元の panels の描画（斜め枠・白黒反転・縦書き・トーン・集中線）を共有する。
++   意味の境界が足りなければコマ数を減らし、文字を機械的に分割しない。 */
++function mangaChunks(text, count, punch) {
++  const t = String(text || '').trim();
++  if (count <= 1 || !t) return [t];
++  // Preserve the checked Japanese phrase groups in the trailer (original wording intact).
++  if (t === '普通に起こしても起きないんだもーん！') return ['普通に起こしても','起きないんだもーん！'];
++  if (t === 'みんなぁ！ 対ショック対閃光防御！ いっくよー‼') return count >= 3 ? ['みんなぁ！','対ショック対閃光防御！','いっくよー‼'] : ['みんなぁ！','対ショック対閃光防御！ いっくよー‼'];
++  const chars = [...t], n = chars.length;
++  const pause = [];
++  for (let i = 1; i < n; i++) {
++    if (/[、。！？!?‼…]/.test(chars[i - 1]) && !isBad(chars[i])) pause.push(i);
++  }
++  if (punch && pause.length && pause[0] <= Math.max(4, n * 0.4))
++    return [chars.slice(0, pause[0]).join('').trim(), chars.slice(pause[0]).join('').trim()];
++  const bounds = new Set(pause);
++  for (const i of segBounds(t)) if (i > 0 && i < n && !isBad(chars[i]) && !(J.isOpenPunct && J.isOpenPunct(chars[i-1]))) bounds.add(i);
++  // Preserve existing whitespace and avoid forcing a boundary inside a word.
++  const cuts = [], available = [...bounds].sort((a,b) => a-b);
++  for (let j=1; j<count; j++) {
++    const low = cuts.length ? cuts[cuts.length-1] : 0;
++    const possible = available.filter(i => i > low && i < n);
++    if (!possible.length) break;
++    const target = n*j/count;
++    const best = possible.reduce((a,b) => Math.abs(b-target) - (pause.includes(b)?2:0) < Math.abs(a-target) - (pause.includes(a)?2:0) ? b : a);
++    cuts.push(best);
++  }
++  let last = 0;
++  return [...cuts,n].map(i => { const s=chars.slice(last,i).join('').trim(); last=i; return s; }).filter(Boolean);
++}
++const mangaDefs = [
++  ['mangaPanelSingle','漫画コマ・1コマ',1,'auto','none'],
++  ['mangaPanelLR','漫画コマ・左右2コマ',2,'cols','tone'],
++  ['mangaPanelTB','漫画コマ・上下2コマ',2,'rows','tone'],
++  ['mangaPanelTriple','漫画コマ・3コマ',3,'auto','tone'],
++  ['mangaPanelBurst','漫画コマ・集中線',1,'auto','focus'],
++  ['mangaPanelPunch','漫画コマ・オチ',2,'auto','focus'],
++];
++const mangaBase = J.LAYOUTS.panels;
++for (const [id,name,count,axis,fx] of mangaDefs) {
++  reg(id, Object.assign({}, mangaBase, {
++    name, w: 0, yataOnly: true, mangaFamily: true, fits: n=>n>=1, treat:false,
++    plan(rng, cut, st) {
++      const chunks = mangaChunks(cut.text, count, id === 'mangaPanelPunch');
++      const k = chunks.length;
++      const widths = Array.from({length:k},()=>rng.range(0.8,1.25));
++      if (id === 'mangaPanelPunch' && k > 1) { widths[0]=0.65; widths[k-1]=1.55; }
++      const acc = id === 'mangaPanelPunch' ? k-1 : rng.int(0,k-1);
++      const font = rng.pick(fontsOf(st,['display']));
++      return { chunks,font,acc,fx,axis,widths,slant:rng.range(5,11),mangaFamily:true };
++    },
++  }));
++}
++
++/* v9: Himari kinetic comic typography. Phrase geometry is editable data, not raster art. */
++const himariLayouts = {
++ '起ーーきーーろぉぉっっ‼': {type:'burst', words:[
++  ['起ーー',200,178,155,340,-7,0, -140,25],['きーー',480,247,166,380,4,.18,0,-120],['ろぉぉっっ‼',536,394,148,770,-4,.38,180,20]]},
++ '普通に起こしても起きないんだもーん！': {type:'ribbon',words:[
++  ['普通に起こしても',340,143,65,720,-4,0,-150,-55],['起きない',482,275,137,760,-5,.32,180,35],['んだもーん！',610,407,102,620,4,.57,120,75]]},
++ 'みんなぁ！ 対ショック対閃光防御！ いっくよー‼': {type:'diagonal',words:[
++  ['みんなぁ！',260,118,91,450,-7,0,-160,-50],['対ショック',405,236,84,580,-2,.23,-150,0],['対閃光防御！',545,329,90,720,-2,.45,160,0],['いっくよー‼',641,440,118,570,-5,.68,140,80]]},
++ 'あっ、車壊れちゃったー！！': {type:'punch',words:[
++  ['あっ、',168,125,102,270,-9,0,-110,-40],['車',319,264,180,220,-8,.20,-50,100],['壊れ',598,253,174,430,5,.34,160,-75],['ちゃったー！！',514,423,111,820,-3,.55,90,65]]}
++};
++himariLayouts['おーっと、そこまで！']={type:'punch',words:[['おーっと、',315,146,112,640,-8,0,-150,-40],['そこまで！',530,347,158,800,5,.25,160,40]]};
++J.yataHimariTypography=himariLayouts;
++function himariKinetic(env, spec){
++ const {ctx,W,H,cut,sc}=env;
++ if(env.pass!=='main')return null;
++ const k=Math.min(W/960,H/540),d=Math.max(.1,cut.dur),t=Math.max(0,env.lt),p=J.clamp(t/d),e=x=>1-Math.pow(1-J.clamp(x),3);
++ const col='#FFA8C8',white='#FFEAF3',dark='#33202D',fg='#FCE7F0';
++ const ease=x=>J.clamp(x)*J.clamp(x)*(3-2*J.clamp(x));
++ ctx.save();ctx.translate((W-960*k)/2,(H-540*k)/2);ctx.scale(k,k);
++ const poly=(a,fill,stroke,width=2,alpha=1)=>{ctx.save();ctx.globalAlpha*=alpha;ctx.beginPath();a.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}ctx.restore();};
++ const ln=(x,y,X,Y,c,alpha,w=1)=>{ctx.save();ctx.globalAlpha*=alpha;ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.stroke();ctx.restore();};
++ const q=e(t/.44),drift=ease(p);
++ // The frame becomes a moving graphic accent rather than a text container.
++ ctx.save();ctx.translate(480,270);ctx.scale(.88+.12*q+.015*drift,.88+.12*q+.015*drift);ctx.translate(-480,-270);
++ if(spec.type==='burst'||spec.type==='punch'){
++  const cx=480,cy=270;for(let i=0;i<46;i++){const a=i*Math.PI*2/46,ri=310+35*Math.sin(i*18.2)-24*q;ln(cx+Math.cos(a)*800,cy+Math.sin(a)*460,cx+Math.cos(a)*ri,cy+Math.sin(a)*ri*.63,col,.13+.13*q,2+(i%3));}
++  poly([[37,56],[910,23],[934,472],[70,513]],null,col,3,.5*q);
++  if(spec.type==='punch')poly([[31,52],[287,36],[267,183],[43,208]],dark,col,3,.8*q);
++ }else{
++  const x=(1-q)*140;
++  poly([[35+x,88],[891+x,39],[926+x,205],[62+x,253]],'#3b2534',col,2,.66*q);
++  poly([[30-x,285],[889-x,232],[925-x,457],[61-x,505]],'#34212e',col,2,.60*q);
++  for(let i=0;i<17;i++)for(let j=0;j<5;j++){ctx.fillStyle=col;ctx.globalAlpha=.14*q;ctx.beginPath();ctx.arc(37+i*13,421+j*13,2.4,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
++ }
++ ctx.restore();
++ const span=Math.max(.2,d-.85);
++ spec.words.forEach(([text,x,y,size,maxw,angle,delay,dx,dy],i)=>{
++  const local=t-delay*span, a=e(local/.39);if(a<=0)return;
++  const settle=1+Math.sin(Math.PI*a)*.065, hold=ease(local/Math.max(.45,d-delay*span));
++  const fitFont='"Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP",sans-serif';
++  ctx.save();ctx.translate(x+dx*(1-a)+(i%2?1:-1)*6*hold,y+dy*(1-a));ctx.rotate((angle+(1-a)*(i%2?12:-12))*Math.PI/180);
++  ctx.scale((.72+.28*a)*settle,(.72+.28*a)*settle);
++  ctx.font=`900 ${size}px ${fitFont}`;const measured=ctx.measureText(text).width;size*=Math.min(1,maxw/Math.max(1,measured));ctx.font=`900 ${size}px ${fitFont}`;
++  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.globalAlpha*=a;
++  ctx.strokeStyle='#21151f';ctx.lineWidth=Math.max(4,size*.07);ctx.strokeText(text,0,0);
++  ctx.fillStyle=i===0&&spec.words.length>2?white:(i===spec.words.length-1||text==='起きない'||text==='車'||text==='壊れ'?col:fg);ctx.fillText(text,0,0);ctx.restore();
++ });
++ ctx.restore();return {x:0,y:0,w:W,h:H,x0:0,y0:0,x1:W,y1:H};
++}
++for(const id of mangaDefs.map(d=>d[0])){
++ const L=J.LAYOUTS[id],orig=L.render;
++ L.render=function(env){const spec=env.cut.speaker==='ヒマリ'&&J.yataHimariTypography[env.cut.text];return spec?himariKinetic(env,spec):orig.call(this,env);};
++}
+ 
+ /* ======================================================================
+    22  filmstrip — フィルム
+@@ -34463,10 +34690,10 @@
+     const { W, H, sc } = env, cut = env.cut, Pm = env.cut.params;
+     const txt = String(cut.text).trim().split(/\s+/).join('\n');
+     const ruby = cut.ruby || null;
+-    const o = { track: 0.12, lead: ruby ? 2.0 : 1.6 };
+-    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.8, H * 0.5, o), H * 0.12);
++    const o = { track: 0.06, lead: ruby ? 2.0 : 1.5 };
++    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.84, H * 0.62, o), H * 0.17);
+     const it = Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o);
+-    const bb = J.mainDraw(env, it);
++    const bb = J.mainDraw(env, Object.assign(it, { ghost: false }));
+     if (ruby) {
+       const gl = glyphPts(it), chars = gl.map(g => g.ch).join('');
+       const a0 = inE(env, 0.45, 0.15) * outK(env);
+@@ -34527,6 +34754,58 @@
+     return bb;
+   },
+ });
++
++
++/* 八咫 v5: manga variations. No metadata, duplicate dialogue or flashing. */
++const yataManga = (id, name, mode) => reg(id, {
++  name, tags: ['pop', 'graphic'], ae: 'pop', w: 0, yataOnly: true, fits: () => true, treat: false,
++  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0] }; },
++  render(env) {
++    const {W,H,sc,cut} = env;
++    const font = cut.params.font, t = String(cut.text || '').trim();
++    const a = inE(env, 0.22) * outK(env), lw = Math.max(2, H * 0.004);
++    const draw = (text,x,y,w,h,scale=1,delay=0) => {
++      if (!text) return null;
++      const mt = mainLines(text,w,h,12,6), o = {track:0.025,lead:1.15};
++      const size = Math.min(J.fitSize(mt,font,w*0.86,h*0.75,o),h*0.52)*scale;
++      return env.draw(Object.assign({text:mt,font,size,x,y,color:sc.fg,alpha:inE(env,0.24,delay)*outK(env),ghost:false},o));
++    };
++    const frame = (x,y,w,h) => env.line([[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]],sc.sub,lw,a*0.8,false);
++    const ch = [...t], split = ch.findIndex(c=>/[、！？!?っ]/.test(c));
++    const at = split >= 2 && split < ch.length-2 ? split+1 : Math.max(1,Math.ceil(ch.length*0.42));
++    const first=ch.slice(0,at).join(''), second=ch.slice(at).join('');
++    if (mode === 'burst') {
++      for(let i=0;i<30;i++) {
++        const r=i*Math.PI*2/30;
++        env.line([[W/2+Math.cos(r)*W*0.37,H/2+Math.sin(r)*H*0.34],[W/2+Math.cos(r)*W*0.64,H/2+Math.sin(r)*H*0.63]],sc.sub,lw,a*0.6,false);
++      }
++      draw(t,W/2,H/2,W*0.83,H*0.72);
++    } else if (mode === 'split' && second) {
++      frame(W*.07,H*.15,W*.34,H*.70); frame(W*.43,H*.15,W*.50,H*.70);
++      draw(first,W*.24,H*.50,W*.34,H*.60,1); draw(second,W*.68,H*.50,W*.50,H*.70,1,0.14);
++    } else if (mode === 'bands' && second) {
++      env.line([[W*.07,H*.12],[W*.93,H*.12],[W*.93,H*.43],[W*.07,H*.53],[W*.07,H*.12]],sc.sub,lw,a,false);
++      env.line([[W*.07,H*.57],[W*.93,H*.47],[W*.93,H*.88],[W*.07,H*.88],[W*.07,H*.57]],sc.sub,lw,a,false);
++      draw(first,W*.50,H*.30,W*.84,H*.30); draw(second,W*.50,H*.71,W*.84,H*.32,1,0.12);
++    } else if (mode === 'punch' && second) {
++      draw(first,W*.30,H*.24,W*.48,H*.28,0.8);
++      const p=[[W*.08,H*.54],[W*.12,H*.40],[W*.32,H*.43],[W*.39,H*.32],[W*.51,H*.41],[W*.72,H*.34],[W*.80,H*.43],[W*.92,H*.44],[W*.88,H*.64],[W*.94,H*.78],[W*.69,H*.80],[W*.57,H*.89],[W*.43,H*.80],[W*.20,H*.87],[W*.16,H*.73],[W*.08,H*.54]];
++      env.line(p,sc.sub,lw,a,false); draw(second,W*.50,H*.61,W*.73,H*.36,1,0.18);
++    } else if (mode === 'return') {
++      draw(t,W*.50,H*.47,W*.87,H*.45);
++      const k=inE(env,0.5,0.10);
++      env.line([[W*.22,H*.68],[W*(.22+.56*k),H*.64]],sc.accent,lw*2,a,false);
++    } else {
++      frame(W*.12,H*.18,W*.76,H*.64); draw(t,W/2,H/2,W*.76,H*.58);
++    }
++    return bbRect(W*.07,H*.12,W*.93,H*.89);
++  }
++});
++yataManga('yataMangaBurst','八咫マンガ・集中線','burst');
++yataManga('yataMangaSplit','八咫マンガ・大小コマ','split');
++yataManga('yataMangaBands','八咫マンガ・斜めコマ','bands');
++yataManga('yataMangaPunch','八咫マンガ・オチ','punch');
++yataManga('yataReturn','八咫・通常業務','return');
+ 
+ })();
+ 
+@@ -58045,6 +58324,285 @@
+ };
+ })();
+ 
++/* Local preview: cinematic keyword typography + SF release card. */
++(() => {
++'use strict';
++const opening='あらゆる綻びを人知れず調整する彼らは都市伝説であり、';
++const following='数少ない人々によって語られる、謎の組織であった';
++const smooth=x=>{x=J.clamp(x);return x*x*(3-2*x);};
++const lerp=(a,b,t)=>a+(b-a)*t;
++const font='mincho_bold';
++const ids=[['yataTrailerPlate','映画予告・キーワード再構成','opening'],['yataTrailerCopy','映画予告・強調コピー','copy'],['yataTrailerSF','映画予告・SF公開告知','sf']];
++for(const [id,name,mode] of ids) J.register('layout',id,{
++ name,tags:['calm','editorial'],w:0,yataOnly:true,treat:false,busy:true,fits:()=>true,
++ plan(rng,cut,st){return {font,mode};},
++ render(env){
++  if(env.pass!=='main')return null;
++  const {W,H,cut,ctx}=env,u=Math.min(W,H),dur=Math.max(.01,cut.dur),p=J.clamp(env.lt/dur),t=String(cut.text||''),f=cut.params.font||font;
++  const a=1-smooth((p-.95)/.05), ramp=(s,e)=>smooth((p-s)/(e-s));
++  let bb=null;
++  const draw=(text,x,y,size,alpha=1,extra={})=>{
++   if(alpha*a<=.001||!text)return;
++   const track=extra.track??.035;
++   const fit=J.fitSize(text,extra.font||f,W*.89,H*.76,{track,lead:1.3});
++   const b=env.draw(Object.assign({text,font:f,size:Math.min(size,fit),x,y,track,color:'#edf1f7',alpha:alpha*a,ghost:false,noWeight:true},extra));
++   if(b)bb=J.unionBB(bb,b);
++  };
++  const metal={gradient:['#f7f9ff','#b3c5d7'],track:.07};
++  const bg=ctx.createRadialGradient(W*.5,H*.47,0,W*.5,H*.47,W*.61);
++  bg.addColorStop(0,mode==='sf'?'#142d42':'#171e28');bg.addColorStop(.55,mode==='sf'?'#0a1723':'#0b1017');bg.addColorStop(1,'#030508');
++  ctx.save();ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);ctx.restore();
++  if(mode==='opening'&&t==='あらゆる綻びを人知れず調整する彼らは'){
++   // Grow the key word, then move the entire first phrase into the top line.
++   const move=ramp(.30,.53), drift=1+.035*p;
++   const targetSize=u*.071, tr=.045;
++   const phrases=['あらゆる','綻び','を'];
++   const widths=phrases.map(x=>J.measure({text:x,font:f,size:targetSize,track:tr}).w);
++   let px=W/2-widths.reduce((x,y)=>x+y,0)/2;
++   const targets=widths.map(w=>{const x=px+w/2;px+=w;return x;});
++   draw(phrases[0],lerp(W*.5,targets[0],move),lerp(H*.30,H*.21,move),lerp(u*.09,targetSize,move)*drift,ramp(0,.14),{track:tr});
++   draw(phrases[1],lerp(W*.48,targets[1],move),lerp(H*.56,H*.21,move),lerp(u*.30*(.74+.26*ramp(.07,.29)),targetSize,move)*drift,ramp(.07,.22),{...metal,track:lerp(.11,tr,move),blur:lerp(u*.012,0,ramp(.08,.25))});
++   draw(phrases[2],lerp(W*.68,targets[2],move),lerp(H*.61,H*.21,move),lerp(u*.08,targetSize,move),ramp(.14,.27),{track:tr});
++   const q=ramp(.32,.57);
++   draw('人知れず',W*.5,lerp(H*.57,H*.48,q),u*.22*(.79+.21*q),q,metal);
++   const r=ramp(.58,.81);
++   const ll=W*.35*ramp(.5,.72);
++   env.line([[W/2-ll,H*.64],[W/2+ll,H*.64]],'#8c9db0',Math.max(1,u*.0013),.5*a*ramp(.49,.7),false);
++   draw('調整する彼らは',W*.5,H*.77+H*.04*(1-r),u*.082,r,{track:.05});
++  }else if(mode==='copy'&&t==='都市伝説であり、'){
++   const q=ramp(0,.32);
++   draw('都市伝説',W*.5,H*.46,u*.28*(1.13-.13*q+.018*p),q,{...metal,blur:u*.009*(1-q)});
++   draw('であり、',W*.72,H*.72,u*.078,ramp(.35,.58),{track:.055});
++  }else if(mode==='copy'&&t===following){
++   const q=ramp(.32,.61), move=ramp(.18,.43);
++   draw('数少ない人々によって',W*.5,lerp(H*.43,H*.21,move),lerp(u*.098,u*.073,move),ramp(0,.17),{track:.035});
++   draw('語られる、',W*.5,lerp(H*.58,H*.35,move),lerp(u*.09,u*.07,move),ramp(.12,.30),{track:.045});
++   draw('謎の組織',W*.5,H*.61,u*.235*(.8+.2*q+.017*p),q,{...metal,blur:u*.01*(1-q)});
++   draw('であった',W*.71,H*.80,u*.076,ramp(.64,.84),{track:.055});
++  }else if(mode==='sf'){
++   const q=ramp(.02,.47), track=.22+.06*p;
++   // Slow deterministic particles, no flicker or flash.
++   ctx.save();
++   for(let i=0;i<86;i++){
++    const x=((J.r(cut.seed,i,811)+p*.012*(.3+J.r(cut.seed,i,812)))%1)*W;
++    const y=((J.r(cut.seed,i,813)-p*.008+1)%1)*H;
++    ctx.globalAlpha=(.15+J.r(cut.seed,i,814)*.33)*ramp(0,.3)*a;
++    ctx.fillStyle='#a9c4df';ctx.beginPath();ctx.arc(x,y,u*(.0007+J.r(cut.seed,i,815)*.0014),0,Math.PI*2);ctx.fill();
++   }
++   const g=ctx.createLinearGradient(0,0,W,0);g.addColorStop(0,'rgba(100,160,210,0)');g.addColorStop(.5,'rgba(153,204,245,0.65)');g.addColorStop(1,'rgba(100,160,210,0)');
++   ctx.globalAlpha=.30*ramp(.23,.66)*a;ctx.fillStyle=g;ctx.fillRect(0,H*.51-u*.009,W,u*.018);ctx.globalAlpha=.66*ramp(.23,.66)*a;ctx.fillRect(0,H*.51,W,Math.max(1,u*.0014));ctx.restore();
++   draw(t,W*.5,H*.49,u*.22*(.62+.38*q+.026*p),q,{...metal,track,blur:u*.016*(1-q)});
++   draw('COMING SOON',W*.5,H*.69,u*.036,ramp(.39,.66),{font:'mincho',track:.36,color:'#a8bfd4'});
++   const sweep=ramp(.30,.78),sx=W*(-.15+1.3*sweep), strength=Math.sin(Math.PI*sweep)*.21*a;
++   if(strength>0){ctx.save();const light=ctx.createLinearGradient(sx-W*.11,0,sx+W*.11,0);light.addColorStop(0,'rgba(154,202,245,0)');light.addColorStop(.5,'rgba(154,202,245,0.6)');light.addColorStop(1,'rgba(154,202,245,0)');ctx.globalAlpha=strength;ctx.fillStyle=light;ctx.fillRect(0,H*.506,W,u*.009);ctx.restore();}
++  }else{
++   // Generic use from cut selector, not restricted to the preview text.
++   const q=ramp(0,.35);draw(t,W*.5,H*.5,u*.14*(.8+.2*q),q,metal);
++  }
++  return bb||{x0:W*.1,y0:H*.1,x1:W*.9,y1:H*.9,cx:W/2,cy:H/2,boxes:[]};
++ }
++},'yataTrailer');
++const originalPlan=J.plan;
++J.plan=(project,audio)=>{
++ const plan=originalPlan(project,audio);
++ if(!project.yataCinemaPreview||project.style!=='yata'||plan.centerFree)return plan;
++ const replaced=[];
++ const change=(c,text,layout)=>{
++  c.text=text;c.utext=text;c.words=J.chunkText(text);c.layout=layout;c.params={font};
++  c.enter='cut';c.exit='cut';c.hold='still';c.inDur=.12;c.outDur=0;c.treat='none';c.treatP={};c.decor=[];c.bg='none';c.bgP={};
++  c.cam='push';c.camP={};c.trans=null;c.transP={};c.transDur=0;c.morph=null;c.weightGrow=false;replaced.push(c);
++ };
++ const automatic=i=>!Object.keys((project.overrides||{})[i]||{}).some(k=>!['seed','reroll'].includes(k));
++ const c0=plan.cuts.filter(c=>c.line===0),c1=plan.cuts.filter(c=>c.line===1);
++ if(plan.lines[0]&&plan.lines[0].text===opening&&c0.length===2&&automatic(0)&&c0.every(c=>!c.companion)){
++  change(c0[0],'あらゆる綻びを人知れず調整する彼らは','yataTrailerPlate');change(c0[1],'都市伝説であり、','yataTrailerCopy');
++ }
++ if(plan.lines[1]&&plan.lines[1].text===following&&c1.length===1&&automatic(1)&&!c1[0].companion)change(c1[0],following,'yataTrailerCopy');
++ for(const c of plan.cuts){
++  if(c.text==='近日公開'&&automatic(c.line)&&!c.companion)change(c,c.text,'yataTrailerSF');
++ }
++ plan.events=plan.events.filter(e=>!replaced.some(c=>e.t<c.end&&e.t+e.dur>c.start));
++ return plan;
++};
++})();
++
++
++/* Local preview: comic shockwave, no flash or new dialogue. */
++(() => {
++'use strict';
++const ease=x=>{x=J.clamp(x);return x*x*(3-2*x);};
++const id='yataComicImpact';
++J.register('layout',id,{
++ name:'漫画コマ・爆発と衝撃波',tags:['pop','graphic'],w:0,yataOnly:true,busy:true,treat:false,fits:()=>true,
++ plan(rng,cut,st){return {impactOffset:.41};},
++ render(env){
++  if(env.pass!=='main')return null;
++  const {W,H,cut,ctx}=env,u=Math.min(W,H),t=env.lt,offset=cut.params.impactOffset??.41;
++  const x=W*.51,y=H*.52,d=t-offset,pre=ease(t/Math.max(.04,offset));
++  const f=Math.max(0,d),decay=Math.exp(-f*3.1),tail=1-ease((t-(cut.dur-.24))/.24);
++  ctx.save();ctx.fillStyle='#080a0d';ctx.fillRect(0,0,W,H);
++  // A restrained dark background, no full-screen light or alternating exposure.
++  const bg=ctx.createRadialGradient(x,y,0,x,y,W*.57);
++  bg.addColorStop(0,'#24272d');bg.addColorStop(.44,'#12151a');bg.addColorStop(1,'#080a0d');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
++  // Smooth, quickly damped displacement; no strobing.
++  const shake=d>=0?u*.012*Math.exp(-f*8):0;
++  ctx.translate(shake*Math.sin(f*35),shake*Math.sin(f*27+1));
++  const line=(points,color,width,alpha,close=false)=>{ctx.globalAlpha=J.clamp(alpha*tail);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='miter';ctx.beginPath();points.forEach((v,i)=>i?ctx.lineTo(...v):ctx.moveTo(...v));if(close)ctx.closePath();ctx.stroke();};
++  const poly=(points,color,alpha)=>{ctx.globalAlpha=J.clamp(alpha*tail);ctx.fillStyle=color;ctx.beginPath();points.forEach((v,i)=>i?ctx.lineTo(...v):ctx.moveTo(...v));ctx.closePath();ctx.fill();};
++  const m=u*.06,lw=u*.007;
++  if(d<0){
++   const inset=u*.022*pre;line([[m+inset,m],[W-m-inset,m],[W-m-inset,H-m],[m+inset,H-m]],'#d5d8df',lw,.8,true);
++   // Tightening speed lines gather toward the point of impact.
++   for(let i=0;i<30;i++){const a=i/30*Math.PI*2,dx=Math.cos(a),dy=Math.sin(a),r=u*(.53+.24*J.r(cut.seed,i,411)),inner=u*(.35-.13*pre+.08*J.r(cut.seed,i,412));line([[x+dx*r*1.55,y+dy*r],[x+dx*inner*1.55,y+dy*inner]],'#aeb6c2',u*.002,.16+.25*pre);}
++  }else{
++   // The original panel splits into angular pieces, all moving outward from the center.
++   const travel=u*(.035+.27*(1-Math.exp(-f*3.2)));
++   const corners=[[m,m],[W-m,m],[W-m,H-m],[m,H-m]];
++   for(let i=0;i<4;i++){
++    const a=corners[i],b=corners[(i+1)%4],dx=(a[0]+b[0])/2-x,dy=(a[1]+b[1])/2-y,n=Math.hypot(dx,dy)||1,ox=dx/n*travel,oy=dy/n*travel;
++    const pt=(k)=>[a[0]+(b[0]-a[0])*k+ox,a[1]+(b[1]-a[1])*k+oy];
++    line([pt(0),pt(.39)],'#d5d8df',lw,.8*decay);line([pt(.59),pt(1)],'#d5d8df',lw,.8*decay);
++   }
++   const r=u*(.09+1.05*(1-Math.exp(-f*2.7))),alpha=.88*Math.exp(-f*2.7);
++   // Two jagged shock fronts, with comic hatching and black center.
++   for(let k=0;k<2;k++){
++    const radius=Math.max(u*.025,r-k*u*.085),ps=[];
++    for(let i=0;i<48;i++){const a=i/48*Math.PI*2,jitter=i%2? .84+.1*J.r(cut.seed,i,415):1+.12*J.r(cut.seed,i,416);ps.push([x+Math.cos(a)*radius*jitter*1.38,y+Math.sin(a)*radius*jitter]);}
++    line(ps,k?'#77818e':'#dfe4ea',u*(k?.004:.008),alpha*(k?.55:1),true);
++   }
++   for(let i=0;i<40;i++){
++    const a=i/40*Math.PI*2+(J.r(cut.seed,i,417)-.5)*.11,dx=Math.cos(a),dy=Math.sin(a),r0=u*(.10+.11*J.r(cut.seed,i,418))+travel*(.8+J.r(cut.seed,i,419)),r1=r0+u*(.08+.3*J.r(cut.seed,i,420))*(.65+.35*decay);
++    line([[x+dx*r0*1.4,y+dy*r0],[x+dx*r1*1.4,y+dy*r1]],'#c3cbd5',u*(.0015+.004*J.r(cut.seed,i,421)),.68*decay);
++   }
++   for(let i=0;i<36;i++){
++    const a=J.r(cut.seed,i,422)*Math.PI*2,dist=u*(.10+.19*J.r(cut.seed,i,423))+f*u*(.15+.52*J.r(cut.seed,i,424)),px=x+Math.cos(a)*dist*1.35,py=y+Math.sin(a)*dist+u*.09*f*f;
++    const z=u*(.006+.028*J.r(cut.seed,i,425))*Math.exp(-f*.8),ang=a+f*(J.r(cut.seed,i,426)-.5)*3;
++    poly([[px+Math.cos(ang)*z,py+Math.sin(ang)*z],[px+Math.cos(ang+2.1)*z*.55,py+Math.sin(ang+2.1)*z*.55],[px+Math.cos(ang+4.0)*z*.7,py+Math.sin(ang+4.0)*z*.7]],i%3===0?'#e4e8ee':'#7d8896',.8*decay);
++   }
++  }
++  ctx.restore();
++  return {x0:m,y0:m,x1:W-m,y1:H-m,cx:W/2,cy:H/2,boxes:[]};
++ }
++},'yataTrailer');
++const old=J.plan;
++J.plan=(project,audio)=>{
++ const plan=old(project,audio);if(!project.yataCinemaPreview||project.style!=='yata'||plan.centerFree)return plan;
++ const c=plan.cuts.find((c,i)=>c.layout==='interlude'&&Math.abs(c.start-31.39)<.15&&plan.cuts[i-1]?.lineText?.includes('いっくよー')&&plan.cuts[i+1]?.lineText?.includes('車壊れちゃった'));
++ if(!c||Object.keys((project.overrides||{})[c.line]||{}).some(k=>!['seed','reroll'].includes(k)))return plan;
++ Object.assign(c,{layout:id,params:{impactOffset:Math.max(0,31.80-c.start)},enter:'cut',exit:'cut',hold:'still',inDur:.12,outDur:0,treat:'none',treatP:{},decor:[],bg:'none',bgP:{},cam:'push',camP:{},trans:null,transP:{},transDur:0,morph:null,weightGrow:false});
++ plan.events=plan.events.filter(e=>!(e.t<c.end&&e.t+e.dur>c.start));
++ return plan;
++};
++})();
++
++
++/* Keep the speaker palette preview free of full-frame flashing events. */
++(() => { const original=J.plan; J.plan=(project,audio)=>{const plan=original(project,audio);if(plan.styleKey==='yata')plan.events=plan.events.filter(e=>!(/flash|strobe|flicker/i.test(e.type)&&plan.cuts.some(c=>J.yataSpeakerColor(plan,c)&&e.t<c.end&&e.t+e.dur>c.start)));return plan;}; })();
++/* v9: live credit typesetting, no flattened credit image. */
++(() => {
++ const staff=[['原案',['鷹城 亮太']],['原作・脚本',['鳥井 和希']],['キャスティング ディレクター',['鷹城 亮太']],['音響・編集チーム',['中本アイアール　鷹城 亮太','凪兎 敦子　鳥井 和希']],['監督・演出',['鷹城 亮太　鳥井 和希']],['イメージボード制作',['井上 かがみ']],['スペシャルアドバイザー',['ソエジマ ヤスフミ']],['プロデューサー',['鳥井 和希']]];
++ const cast=['むぅ','凪兎 敦子','中本アイアール','敦','鷹城 亮太','橘 廉','烏致山 敬','鯱織 いちご'];
++ J.yataCreditsData={staff,cast};
++ J.register('layout','yataCreditsStill',{name:'八咫・キャスト／スタッフ（版組）',special:true,fits:()=>true,plan:()=>({}),render:()=>null},'yata');
++ const basePlan=J.plan;
++ J.plan=(project,audio)=>{
++  const p=basePlan(project,audio);
++  if(!project.yataPreviewRepro || !project.yataCinemaPreview || project.style!=='yata')return p;
++  const start=p.duration,end=start+12,li=p.lines.length;
++  p.lines.push({index:li,src:-1,lrc:start,text:'キャスト・スタッフ',interlude:true,secs:12,gapBefore:false,start,end,visEnd:end,note:null,impact:false,emph:[],chunks:[],seed:1});
++  p.cuts.push({index:p.cuts.length,line:li,text:'',lineText:'キャスト・スタッフ',start,end,dur:12,layout:'yataCreditsStill',enter:'cut',exit:'cut',hold:'still',inDur:0,outDur:0,stagger:.04,decor:[],params:{},scheme:0,emph:false,words:[],note:null,treat:'none',treatP:{},bg:'none',bgP:{},cam:'push',camP:{},seed:1});
++  p.duration=end;p.yataCreditsStart=start;return p;
++ };
++ J.yataDrawCredits=(ctx,w,h,t)=>{
++  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.filter='none';ctx.fillStyle='#070B12';ctx.fillRect(0,0,w,h);
++  const k=Math.min(w/1920,h/1080);ctx.translate((w-1920*k)/2,(h-1080*k)/2);ctx.scale(k,k);
++  ctx.globalAlpha=Math.min(1,Math.max(0,t/.45));
++  const g=ctx.createRadialGradient(960,930,30,960,740,1200);g.addColorStop(0,'#172C43');g.addColorStop(.57,'#0B1522');g.addColorStop(1,'#050911');ctx.fillStyle=g;ctx.fillRect(0,0,1920,1080);
++  // Vector planetary horizon, not a bitmap.
++  ctx.save();ctx.beginPath();ctx.rect(0,913,1920,167);ctx.clip();const halo=ctx.createLinearGradient(0,930,0,1080);halo.addColorStop(0,'#24496D');halo.addColorStop(1,'#080E16');ctx.fillStyle=halo;ctx.beginPath();ctx.ellipse(960,1375,1800,405,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#6F9DBD';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
++  const jp='"Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP",sans-serif',serif='"Hiragino Mincho ProN","Noto Serif CJK JP","Noto Serif JP",serif';
++  const label='#D0D9E5',white='#F2F5FA',silver='#D5E6F8';
++  const txt=(text,x,y,size,weight=400,fill=white,max=Infinity,align='left',family=jp)=>{ctx.font=`${weight} ${size}px ${family}`;const a=ctx.measureText(text).width;if(a>max){size*=max/a;ctx.font=`${weight} ${size}px ${family}`;}ctx.fillStyle=fill;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(text,x,y);};
++  const line=(x,y,X,Y,col='#34495C',width=1)=>{ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke();};
++  line(80,59,1840,59,'#526F88');txt('特務機関八咫暗行部隊',960,120,62,700,white,1700,'center',serif);txt('A Touch of the VIII Feathers',960,184,28,400,label,1200,'center',serif);
++  const left=100,right=1350;txt('S T A F F',left,252,50,700,silver,600,'left',serif);txt('C A S T',right,252,50,700,silver,460,'left',serif);
++  line(left,294,1240,294,'#7895B1',2);line(right,294,1820,294,'#7895B1',2);line(1290,222,1290,884,'#46617A');
++  let y=310;
++  J.yataCreditsData.staff.forEach(([role,names],i)=>{const rh=names.length>1?84:71;txt(role,left,y+rh/2,32,400,label,432);names.forEach((name,j)=>txt(name,550,y+rh/2+(j-(names.length-1)/2)*36,names.length>1?34:39,700,white,680));if(i<7)line(left,y+rh,1240,y+rh);y+=rh;});
++  J.yataCreditsData.cast.forEach((name,i)=>{const yy=310+i*72.5;txt(name,right,yy+36,43,700,white,470);if(i<7)line(right,yy+72.5,1820,yy+72.5);});
++  line(80,908,1840,908,'#718BA5');ctx.restore();
++ };
++ const frame=J.Renderer.prototype.frame;
++ J.Renderer.prototype.frame=function(ctx,plan,t,opt={}){
++  if(plan.yataCreditsStart==null||t<plan.yataCreditsStart)return frame.call(this,ctx,plan,t,opt);
++  J.yataDrawCredits(ctx,ctx.canvas.width,ctx.canvas.height,t-plan.yataCreditsStart);
++ };
++})();
++/* v8: preserve the earlier rendered title sequence without changing the editable plan. */
++(() => {
++ const start=53.19,end=59.94,sourceFirst=1596,sourceFps=30;
++<<HUGE 4208178  const encoded=["UklGRsYvAABXRUJQVlA4ILovAACwkgCdASrAAxwCPj0ejEWiIaEhIAggQAeJaWi>>
++ const images=encoded.map(src=>{const img=new Image();return img;});
++ J.yataTitleLock=true;
++ J.yataTitleReady=Promise.resolve(false);
++ J.yataLoadTitleFrames=()=>{
++  if(J.yataTitleLoading)return J.yataTitleReady;
++  J.yataTitleLoading=true;
++  J.yataTitleReady=Promise.all(images.map((im,i)=>new Promise(resolve=>{im.onload=()=>resolve(true);im.onerror=()=>resolve(false);im.src='data:image/webp;base64,'+encoded[i];}))).then(xs=>xs.every(Boolean));
++  return J.yataTitleReady;
++ };
++ const titleMatch=plan=>{
++  if(plan.styleKey!=='yata'||plan.centerFree||plan.keyBg||Math.abs(plan.W/plan.H-16/9)>.001)return false;
++  const a=plan.cuts.find(c=>c.layout==='yataSerious'&&c.text==='特務機関八咫暗行部隊。'&&Math.abs(c.start-start)<.001);
++  const b=plan.cuts.find(c=>c.layout==='yataSerious'&&c.text==='通称、八咫烏'&&Math.abs(c.end-end)<.001);
++  return !!(a&&b&&Math.abs(a.end-b.start)<.001&&Math.abs(b.start-57.40039603960396)<.001);
++ };
++ const original=J.Renderer.prototype.frame;
++ J.Renderer.prototype.frame=function(ctx,plan,t,opt={}){
++  if(J.yataTitleLock&&t>=start&&t<end&&!opt.transparent&&!opt.glyphLog&&titleMatch(plan)){
++   const i=Math.max(0,Math.min(images.length-1,Math.floor(t*sourceFps+1e-6)-sourceFirst)),im=images[i];
++   if(im.complete&&im.naturalWidth){
++    const w=ctx.canvas.width,h=ctx.canvas.height;
++    ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.filter='none';ctx.fillStyle='#08090b';ctx.fillRect(0,0,w,h);ctx.drawImage(im,0,0,w,h);ctx.restore();return;
++   }
++  }
++  return original.call(this,ctx,plan,t,opt);
++ };
++})();
++/* v11: restore the short Towa/Himari interruption, without rerolling subsequent cuts. */
++(() => {
++ const base=J.plan;
++ const cue=/^\[(\d\d):(\d\d\.\d+)\]ヒマリ@mangaPanelPunch：おーっと、そこまで！\r?$/m;
++ J.plan=(project,audio)=>{
++  const p=base(project,audio);
++  const m=String(project.lyrics||'').match(cue);
++  if(!m||!project.yataCinemaPreview||project.style!=='yata'||p.centerFree)return p;
++  const at=Number(m[1])*60+Number(m[2]);
++  const a=p.lines.find(l=>l.text==='だからってねー‼'&&Math.abs(l.start-24.42)<.03);
++  const b=p.lines.find(l=>l.text==='おーっと、そこまで！'&&Math.abs(l.start-at)<.03);
++  if(!a||!b)return p;
++  const shorten=c=>{c.inDur=Math.min(.18,c.dur*.28);c.outDur=Math.min(.08,c.dur*.12);c.enter='assemble';c.exit='cut';};
++  const fast=c=>{Object.assign(c,{enter:'cut',exit:'cut',hold:'still',inDur:0,outDur:0,trans:null,transP:{},transDur:0,morph:null,decor:[],bg:'none',bgP:{},cam:'push',camP:{},treat:'none',treatP:{}});};
++  // User-edited overrides use the regular plan, with only the new cue's default motion.
++  if(Object.keys(project.overrides||{}).length){return p;}
++  const old=base({...project,lyrics:project.lyrics.replace(cue,'').replace(/\n\n\n/g,'\n\n')},audio);
++  const added=p.cuts.filter(c=>c.line===b.index);
++  const original=old.cuts.find(c=>c.text==='だからってねー‼'&&Math.abs(c.start-a.start)<.03);
++  if(!original||added.length!==1||!(at>original.start&&at<original.end))return p;
++  // Match the lines by original time/text; only the two parts of this exchange are changed.
++  const byOld=new Map();
++  for(const l of old.lines){const n=p.lines.find(x=>x.text===l.text&&Math.abs(x.start-l.start)<.001);if(!n)return p;byOld.set(l.index,n);}
++  for(const l of old.lines){const n=byOld.get(l.index);Object.assign(n,{...l,index:n.index,src:n.src});if(l.index===original.line){n.end=at;n.visEnd=at;}}
++  const cuts=old.cuts.map(c=>({...c,line:c.line<0?c.line:byOld.get(c.line).index}));
++  const first=cuts.find(c=>c.text===original.text&&Math.abs(c.start-original.start)<.001);
++  first.end=at;first.dur=at-first.start;shorten(first);
++  const next={...added[0],start:at,end:original.end,dur:original.end-at};fast(next);
++  cuts.splice(cuts.indexOf(first)+1,0,next);
++  cuts.forEach((c,i)=>c.index=i);
++  p.cuts=cuts;p.events=old.events.filter(e=>!(e.t>=at&&e.t<original.end));
++  return p;
++ };
++})();
+ /* ============================================================
+    JIZURA — editor UI
+    ============================================================ */
+@@ -58052,7 +58610,7 @@
+ 'use strict';
+ if (!document.getElementById('app')) return;          // engine-only pages (tests)
+ const $ = id => document.getElementById(id);
+-const LS_KEY = 'jizura.project.v1';
++const LS_KEY = 'jizura.yata.cinema.preview.v11';
+ const HUD_CHARS = '0123456789:./-_()【】・No.LYRICRECUNTITLEDXYlinebpminterlude—─／ ';
+ const ICON = {
+   dice: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor"/><circle cx="10.5" cy="10.5" r="1" fill="currentColor"/><circle cx="10.5" cy="5.5" r="1" fill="currentColor"/><circle cx="5.5" cy="10.5" r="1" fill="currentColor"/></svg>',
+@@ -58202,7 +58760,7 @@
+     + (d && d.set && SET_UI[d.set] ? `<span class="set-badge set-${d.set}" title="${SET_UI[d.set].name}">${SET_UI[d.set].badge}</span>` : '')
+     + (d && d.x2 && d.set !== 'extra2' ? `<span class="set-badge set-extra2" title="${SET_UI.extra2.name}">${SET_UI.extra2.badge}</span>` : '');
+ }
+-function loadLocal() { try { const s = localStorage.getItem(LS_KEY); if (s) return mergeProject(JSON.parse(s)); } catch (e) {} return mergeProject(null); }
++function loadLocal() { try { const s = localStorage.getItem(LS_KEY); if (s) return mergeProject(JSON.parse(s)); } catch (e) {} return mergeProject({"style": "yata", "lyrics": "[ti:特務機関八咫暗行部隊]\n[ar:予告]\n\n[00:00.80]N：あらゆる綻びを人知れず調整する彼らは都市伝説であり、\n[00:06.20]N：数少ない人々によって語られる、謎の組織であった\n\n[00:10.60]ヒマリ：起ーーきーーろぉぉっっ‼\n[00:14.30]トーワ：あーのーねー‼ 毎回毎回\n[00:17.50]トーワ@yataBigWord：こんな 起こし方する *相棒* がいるかっ！\n[00:20.45]ヒマリ：普通に起こしても起きないんだもーん！\n[00:24.42]トーワ：だからってねー‼\n[00:25.40]ヒマリ@mangaPanelPunch：おーっと、そこまで！\n\n[00:26.54]ヒマリ：みんなぁ！ 対ショック対閃光防御！ いっくよー‼\n[00:31.39][間奏]\n[00:32.99]ヒマリ：あっ、車壊れちゃったー！！\n[00:36.64]トーワ：えぇぇぇ！？\n[00:37.94][間奏]\n\n[00:38.94]カード：地球暦2222年\n[00:42.39]カード：白鳥座宙域の向こうから、 郡都に舞い降りた｜二人《バディ》\n[00:45.84]カード：完全オリジナル SFボイスドラマ\n[00:48.94][間奏]\n\n[00:51.20]トーワ@yataSerious：それにしても 凝った依頼だこと。\n[00:52.40][間奏]\n\n[00:53.19]N@yataSerious：特務機関八咫暗行部隊。 通称、八咫烏\n[00:59.94]近日公開\n\n[01:02.84]ヒマリ：さーて通常業務に戻ろっかー！\n[01:06.29][間奏]\n", "seed": 20260922, "aspect": "16:9", "res": 540, "fps": 24, "lang": "ja", "yataPreviewRepro": true, "yataCinemaPreview": true}); }
+ let saveTimer = 0;
+ function autosave() { clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 700); }
+ function flushSave() { clearTimeout(saveTimer); try { localStorage.setItem(LS_KEY, JSON.stringify(S.project)); } catch (e) {} }
+@@ -58210,6 +58768,8 @@
+ 
+ /* ---------------- planning ---------------- */
+ function audioLike() {
++  // Local review copy: reproduce the same analysis-free timing used in the rendered preview.
++  if (S.project.yataPreviewRepro && (!S.audio || S.audio.name === 'Yata_preview_v5.wav')) return { duration: 70.5, beats: [], energy: null };
+   const T = S.project.timing;
+   if (S.audio) {
+     const a = Object.assign({}, S.audio);
+@@ -60405,6 +60965,12 @@
+     pause();
+     const a = await J.analyzeAudio(f);
+     if (my !== audioSeq) return false;
++    if(S.project.yataPreviewRepro && S.project.yataCinemaPreview && S.project.style==='yata' && f.name==='Yata_preview_v5.wav'){
++      const b=a.buffer;const n=Math.max(b.length,Math.ceil(82.5*b.sampleRate));
++      const padded=new AudioBuffer({length:n,numberOfChannels:b.numberOfChannels,sampleRate:b.sampleRate});
++      for(let i=0;i<b.numberOfChannels;i++)padded.copyToChannel(b.getChannelData(i),i);
++      a.buffer=padded;a.duration=padded.duration;
++    }
+     S.audio = a;
+     $('audioName').textContent = `${f.name}（${J.fmtTime(S.audio.duration)}・約${S.audio.bpm}BPM）` + (restored ? '・前回の曲' : '');
+     S.project.audioName = f.name;
+@@ -60497,7 +61063,7 @@
+   setMode(mode); commit();
+   bindTour();
+   let seen = false; try { seen = localStorage.getItem('jizura.tourDone') === '1'; } catch (e) {}
+-  if (!seen && S.mode === 'easy' && !window.__adobe_cep__) setTimeout(tourStart, 600);   // first visit: show the tour once
++  if (!seen && S.mode === 'easy' && !window.__adobe_cep__ && !S.project.yataPreviewRepro) setTimeout(tourStart, 600);   // first visit: show the tour once
+   // open on a representative frame (end of the first cut's entrance)
+   const c0 = S.plan.cuts.find(c => c.line >= 0);
+   if (c0) seek(c0.start + Math.min(c0.dur * 0.6, c0.inDur + 0.25));
