@@ -155,6 +155,25 @@ J.STYLES = {
     narrSpeakers: ['カード'],
     narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },
+  // 八咫・字幕固定（2026-12-16 縦予告で決めた見せ方）:
+  // ナレーションは明朝で、ぼかしから静かに出て静かに消える（揺れ・飾りなし）。名前のない台詞と「台詞：」はゴシックの大小ミックスで毎回同じ出し方。
+  // 集中線・マーカー・背景の模様・画面効果（グリッチなど）・HUD・質感は出さない
+  yataJimaku: {
+    name: '八咫・字幕固定', desc: '八咫の配色・ナレは明朝で静かに・台詞はゴシックで出し方固定・飾りなし・点滅なし',
+    schemes: [
+      { bg: '#0D0E11', fg: '#ECEFF3', sub: '#8C929C', accent: '#7C93AF', accent2: '#FFFFFF', ink: '#ECEFF3', dim: '#181A1F', ghostA: '#4F6F96', ghostB: '#C9CED6' },
+    ],
+    fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },
+    texture: { grain: 0, paper: 0, scan: 0 }, ghost: 0,
+    bias: { layout: { center: 1.6, mixed: 1.4 }, enter: { blur: 1.6 }, exit: { blur: 1.6 } },
+    decor: {}, hud: false, glow: 0.6,
+    safe: true, dialogue: true, plain: true, narrCalm: true,
+    speakerLook: { 'カード': 'yataCard' },
+    defaultLook: 'mixed',      // 名前のない台詞・「台詞：」の行
+    narrLook: 'center',        // ナレーションの行
+    narrSpeakers: ['カード'],
+    narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },
+  },
   mono: {
     name: 'モノ・RGB', desc: '灰色の空間・白い明朝・強いRGB分離・座標の円',
     schemes: [
@@ -167,7 +186,7 @@ J.STYLES = {
     decor: { rings: 1.4, hud: 0.6, dots: 1 }, hud: false,
   },
 };
-J.STYLE_ORDER = ['yata', 'noir', 'crimson', 'caution', 'magenta', 'paper', 'hud', 'mint', 'specimen', 'transit', 'blueprint', 'rouge', 'mono'];
+J.STYLE_ORDER = ['yata', 'yataJimaku', 'noir', 'crimson', 'caution', 'magenta', 'paper', 'hud', 'mint', 'specimen', 'transit', 'blueprint', 'rouge', 'mono'];
 
 /* resolve style + user colour/font overrides into an effective style */
 J.resolveStyle = (project) => {

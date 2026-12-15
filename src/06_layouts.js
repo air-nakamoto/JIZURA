@@ -179,6 +179,7 @@ J.LAYOUTS = {
       const src = env.cut.text.trim().replace(/\s+/g, ' '), latin = J.isLatinText(src) && src.includes(' ');
       let rowChars;
       if (latin) { const len = [...src].length; rowChars = (len > 9 ? J.splitLines(src, Math.ceil(len / (len > 30 ? 3 : 2))) : src).split('\n').map(r => [...r]); }
+      else if (src.includes(' ')) { rowChars = src.split(' ').filter(Boolean).map(r => [...r]); }   // 八咫: 空白の位置で改行
       else { const chars = [...src.replace(/\s+/g, '')], perRow = Math.ceil(chars.length / (chars.length > 9 ? 2 : 1)); rowChars = chars.length > 9 ? [chars.slice(0, perRow), chars.slice(perRow)] : [chars]; }
       const rows = rowChars.length, n = rowChars.reduce((s, r) => s + r.length, 0);
       const item = (ch, i) => {

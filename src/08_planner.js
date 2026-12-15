@@ -505,8 +505,9 @@ J.plan = (project, audio) => {
         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
-        const spkLook = !ov.layout && st && st.speakerLook ? (ln.look || st.speakerLook[ln.speaker]) : null;
-        const spkKey = spkLook && !ln.look ? ln.speaker : null;   // 独自演出の行はそろえる対象から外す
+        // 話者ごとの見せ方。八咫・字幕固定では、名前のない台詞（defaultLook）とナレーション（narrLook）も1種類にそろえる
+        const spkLook = !ov.layout && st ? (ln.look || (st.speakerLook && st.speakerLook[ln.speaker]) || (ln.narr ? st.narrLook : st.defaultLook) || null) : null;
+        const spkKey = spkLook && !ln.look ? (ln.speaker && st.speakerLook && st.speakerLook[ln.speaker] ? ln.speaker : (ln.narr ? '＿ナレーション' : '＿台詞')) : null;   // 独自演出の行はそろえる対象から外す
         if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
@@ -522,6 +523,8 @@ J.plan = (project, audio) => {
         if (spkKey) { const M = SPK[spkKey] || (SPK[spkKey] = { enter, exit, hold }); enter = M.enter; exit = M.exit; hold = M.hold; }
         const serious = ln.look === 'yataSerious';   // シリアス演出: ぼかしでゆっくり出入り、ゆっくり寄る、飾りなし
         if (serious) { enter = 'blur'; exit = 'blur'; hold = J.HOLD.drift ? 'drift' : 'still'; }
+        const calm = !serious && ln.narr && st && st.narrCalm;   // 八咫・字幕固定: ナレーションは揺らさず、ぼかしで静かに出入りする
+        if (calm) { enter = 'blur'; exit = 'blur'; hold = 'still'; }
         const durs = (en2, ex2) => {
           let a = J.clamp(dur * 0.36, 0.12, 0.6);
           if (en2 === 'type') a = J.clamp(nn * 0.055 + 0.1, 0.15, dur * 0.65);
@@ -536,6 +539,7 @@ J.plan = (project, audio) => {
         };
         let [inDur, outDur] = durs(enter, exit);
         if (serious) { inDur = Math.min(dur * 0.4, 1.1); outDur = Math.min(dur * 0.3, 0.8); }
+        if (calm) { inDur = Math.min(dur * 0.3, 0.7); outDur = Math.min(dur * 0.25, 0.6); }
         let sch = schemeIdx;
         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
         let LD = J.LAYOUTS[layout];
@@ -550,7 +554,7 @@ J.plan = (project, audio) => {
         if (UU) cam = UU.cam(li, cam, { kime, emph, rng });
         let camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {};
         if (spkKey) { const M = SPK[spkKey]; if (M.cam == null) { M.cam = cam; M.treat = treat; M.decor = decor; } cam = M.cam; treat = M.treat; decor = M.decor; treatP = J.TREAT[treat].plan ? J.TREAT[treat].plan(rng, st) : {}; camP = J.CAMERA[cam].plan ? J.CAMERA[cam].plan(rng, st) : {}; }
-        if (serious) { cam = 'push'; camP = J.CAMERA.push.plan ? J.CAMERA.push.plan(rng, st) : {}; decor = []; treat = 'none'; treatP = {}; bg = 'none'; }
+        if (serious || calm) { cam = 'push'; camP = J.CAMERA.push.plan ? J.CAMERA.push.plan(rng, st) : {}; decor = []; treat = 'none'; treatP = {}; bg = 'none'; }
         let cutSeed = J.h(lineSeed, k, 17);
         // 統一感: a line that comes back (サビ etc.) is shown exactly as the first time
         const again = UU ? UU.again(li, k, txt) : null;
@@ -703,6 +707,7 @@ J.plan = (project, audio) => {
           if (pick) { const D2 = J.FXE[pick]; const d = (D2.dur || 4) * F; addEvent(cs - (D2.pre ? D2.pre * F : 0), pick, (D2.amp || 1) * (0.7 + 0.5 * g + (emph ? 0.3 : 0)), d); fxHistory.push(pick); }
         }
         if (dur > 1.1) { const pick = pickFx(rng, st, en, fx, emph, fxHistory, 'mid'); if (pick) { const D2 = J.FXE[pick]; addEvent(cs + rng.range(0.4, 0.75) * dur, pick, (D2.amp || 1) * (0.5 + 0.4 * g), (D2.dur || 3) * F); } }
+        if (st && st.plain) plan.events.splice(evMark);   // 八咫・字幕固定: 揺れ・グリッチなどのイベントも出さない
         if (LS && Array.isArray(LS.events)) { plan.events.splice(evMark); for (const e of LS.events) plan.events.push({ t: cs + e.dt, type: e.type, amp: e.amp, dur: e.dur }); }
         // 文字整列: at most one screen effect per cut besides the colour split (the キメ line keeps its accents)
         if (plan.typeset && !cut.kime && !LS) {
@@ -1065,6 +1070,7 @@ function decorParams(rng, k) {
   return { id: k, seed: rng.int(1, 1e9), n: rng.int(1, 3) + (k === 'shapes' ? 3 : 0) + (k === 'sparks' ? 4 : 0), right: rng.chance(0.5), low: rng.chance(0.5), accent: rng.chance(0.4), corner: rng.chance(0.5), big: rng.chance(0.4), mode: rng.pick(['count', 'index']), from: rng.int(0, 20), to: rng.int(30, 999), v: rng.int(0, 5), r: rng() };
 }
 function pickDecor(rng, st, en, fx, layout, history = []) {
+  if (st && st.plain) return [];   // 八咫・字幕固定: 飾り・質感・背景の模様・画面効果を出さない
   const count = Math.round(fx.decor * 2.8 * rng.range(0.45, 1.15));
   const recent = new Set(history.slice(-2).flatMap(h => h.decor || []));
   const LD = J.LAYOUTS[layout] || {};
@@ -1080,6 +1086,7 @@ function pickDecor(rng, st, en, fx, layout, history = []) {
 }
 // text treatment: plain most of the time; the "decor" slider raises how often a treatment is used
 function pickTreat(rng, st, en, fx, LD, emph, history) {
+  if (st && st.plain) return 'none';   // 八咫・字幕固定: 飾り・質感・背景の模様・画面効果を出さない
   if (LD.treat === false) return 'none';
   if (!rng.chance(0.18 + 0.42 * (fx.decor ?? 0.5) + (emph ? 0.15 : 0))) return 'none';
   const cands = J.TREAT_ORDER.filter(k => k !== 'none' && en.treat && en.treat[k] !== false && J.TREAT[k] && (LD.treat !== 'safe' || J.TREAT[k].safe))
@@ -1087,6 +1094,7 @@ function pickTreat(rng, st, en, fx, LD, emph, history) {
   return cands.length ? rng.wpick(cands) : 'none';
 }
 function pickBg(rng, st, en, fx, bgHist) {
+  if (st && st.plain) return 'none';   // 八咫・字幕固定: 飾り・質感・背景の模様・画面効果を出さない
   if (!rng.chance(0.2 + 0.35 * (fx.decor ?? 0.5) + 0.2 * (fx.bgSwitch ?? 0.35))) return 'none';
   const last = bgHist.slice(-3);
   const cands = J.BG_ORDER.filter(k => k !== 'none' && en.bg && en.bg[k] !== false && J.BG[k])
@@ -1112,6 +1120,7 @@ function pickTrans(rng, st, en, fx, emph, history) {
 }
 // kind 'edge' = transition at a cut boundary, 'mid' = accent in the middle of a cut
 function pickFx(rng, st, en, fx, emph, fxHist, kind) {
+  if (st && st.plain) return null;   // 八咫・字幕固定: 飾り・質感・背景の模様・画面効果を出さない
   const g = fx.glitch ?? 0.55;
   const p = kind === 'edge' ? 0.12 + 0.38 * g + 0.12 * (fx.motion ?? 0.7) + (emph ? 0.15 : 0) : 0.05 + 0.2 * g;
   if (!rng.chance(p)) return null;
