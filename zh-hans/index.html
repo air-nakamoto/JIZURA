@@ -2047,9 +2047,11 @@ J.STYLES = {
     fonts: { display: ['gothic_black', 'gothic_bold'], serif: ['gothic_bold'], body: ['gothic_med'], mono: ['gothic_med'] },   // 台詞はゴシック
     texture: { grain: 0.8, paper: 0, scan: 0.1 }, ghost: 0.35,
     bias: { layout: { center: 1.6, vcols: 1.5, gloss: 1.3, ring: 1.2, circle: 1 }, enter: { blur: 1.6, type: 1.5, wipe: 1.2, assemble: 1.1 }, exit: { blur: 1.6, drift: 1.4, wipe: 1.2 } },
-    decor: { hud: 1, rings: 0.8, leaders: 0.8, grid: 0.5, slash: 0.4 }, hud: true, glow: 0.9,
-    safe: true, dialogue: true,
-    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
+    decor: {}, hud: false, glow: 0,
+    safe: true, dialogue: true, cleanFrame: true,
+    speakerLook: { 'ヒマリ': 'panels', 'トーワ': 'bubble', 'カード': 'yataCard' },
+    speakerFamily: { 'ヒマリ': 'mangaPanels' },
+    families: { mangaPanels: ['mangaPanelSingle', 'mangaPanelLR', 'mangaPanelTB', 'mangaPanelTriple', 'mangaPanelBurst', 'mangaPanelPunch'] },   // 話者ごとに見せ方を固定（ヒマリ＝マンガ、トーワ＝吹き出し）
     narrSpeakers: ['カード'],
     narrFonts: { display: ['mincho_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mincho'] },   // ナレーションは明朝
   },
@@ -3900,6 +3902,29 @@ J.plan = (project, audio) => {
   const fx = Object.assign({}, J.defaultProject().fx, project.fx || {});
   const parsed = J.parseLyrics(st && st.dialogue && J.stripSpeakers ? J.stripSpeakers(project.lyrics) : project.lyrics);
   if (J.takeSpeaker) for (const ln of parsed.lines) J.takeSpeaker(ln, st);
+  const mangaLines = new Map(), lastManga = new Map();
+  parsed.lines.forEach((ln, i) => {
+    const family = st.speakerFamily && st.speakerFamily[ln.speaker];
+    const pool = family && st.families && st.families[family];
+    if (!pool || !pool.length) return;
+    if (ln.look) { if (pool.includes(ln.look)) lastManga.set(ln.speaker, ln.look); return; }
+    const t = ln.text || '', n = J.glyphCount(t);
+    if (/通常業務に戻/.test(t)) { mangaLines.set(i, 'yataReturn'); return; }
+    const prior = lastManga.get(ln.speaker);
+    const reaction = /^[あえおうわ][っッー〜～]*[、,！!？?]/.test(t) && n > 5;
+    const emph = /[！!‼]/.test(t);
+    const rank = reaction ? ['mangaPanelPunch','mangaPanelLR','mangaPanelTB'] :
+      n <= 6 ? ['mangaPanelSingle','mangaPanelBurst'] :
+      emph && n <= 13 ? ['mangaPanelBurst','mangaPanelLR','mangaPanelSingle'] :
+      n >= 18 ? ['mangaPanelTB','mangaPanelTriple','mangaPanelLR'] :
+      ['mangaPanelLR','mangaPanelTriple','mangaPanelTB'];
+    const candidates = rank.filter(x => pool.includes(x) && x !== prior && J.LAYOUTS[x]);
+    const r = J.rng(J.h(project.seed, i + 1, 901));
+    const look = candidates.length ? candidates[0] : (pool.filter(x => x !== prior && J.LAYOUTS[x])[0] || pool[0]);
+    // Prefer the strongest match, with reproducible variation among equally suitable compositions.
+    const pick = candidates.length > 1 && !reaction && r.chance(0.35) ? candidates[1] : look;
+    mangaLines.set(i, pick); lastManga.set(ln.speaker, pick);
+  });
   const SPK = {};   // 話者ごとに最初に決まった見せ方を覚えて、以降もそろえる
   const title = project.title || parsed.meta.ti || '';
   const artist = project.artist || parsed.meta.ar || '';
@@ -3928,7 +3953,7 @@ J.plan = (project, audio) => {
     version: 1, generator: 'JIZURA', appVersion: '0.14.0', title, artist, W, H, fps: project.fps || 24,
     duration: tm.duration, styleKey: project.style, style: st, fx, seed: project.seed,
     lines: [], cuts: [], events: [], beats: audio && audio.beats ? audio.beats.slice() : [],
-    hud: fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
+    hud: st.cleanFrame ? false : fx.hud === 'on' ? true : fx.hud === 'off' ? false : !!st.hud,
     keyBg: J.keyMode ? J.keyMode(project) : null,   // 'green' | 'black' | null — 合成用の背景
     centerFree: !!zones, zones,
     typeset: !!project.typeset, unify: !!project.unify || !!(st && st.dialogue),   // 八咫スタイル: 統一感は常にオン
@@ -4056,7 +4081,7 @@ J.plan = (project, audio) => {
     nC = J.clamp(nC, 1, Math.max(1, maxC));
     const ovAny = Object.keys(ov).some(k2 => !['lock', 'lockedSeed', 'lockedCuts', 'keptCuts', 'seed', 'reroll', 'cutTech', 'cutLayouts', 'cutQuiet', 'cutTime'].includes(k2));
     const kime = !!(U && U.kime.has(li) && !ov.cuts);
-    if (ov.single || kime) nC = 1;
+    if (ov.single || kime || /^mangaPanel/.test(ln.look || mangaLines.get(li) || ov.layout || '')) nC = 1;
     if (zones) nC = Math.max(1, Math.min(nC, Math.floor(chunks.length / 2)));   // 中央を空ける: each cut is split in two, so keep ≥ 2 words per cut
     // カット数の指定 (per line): exactly that many cuts — chunks are split further when the line has fewer
     const fixedN = ov.cuts > 0 ? Math.min(12, ov.cuts | 0) : 0;
@@ -4112,9 +4137,10 @@ J.plan = (project, audio) => {
         const tech = cutTechOf(ov, k);                                  // このカットだけの指定
         let layout = ov.layout && J.LAYOUTS[ov.layout] ? ov.layout : pickLayout(rng, st, en, nn, dur, history, emph, u.recap, LH > LW);
         if (UU) layout = UU.layout(li, layout, { nn, dur, emph, kime, rng, portrait: LH > LW, recap: u.recap });
-        // 話者ごとの見せ方。八咫・字幕固定では、名前のない台詞（defaultLook）とナレーション（narrLook）も1種類にそろえる
-        const spkLook = !ov.layout && st ? (ln.look || (st.speakerLook && st.speakerLook[ln.speaker]) || (ln.narr ? st.narrLook : st.defaultLook) || null) : null;
-        const spkKey = spkLook && !ln.look ? (ln.speaker && st.speakerLook && st.speakerLook[ln.speaker] ? ln.speaker : (ln.narr ? '＿ナレーション' : '＿台詞')) : null;   // 独自演出の行はそろえる対象から外す
+        // 話者ごとの見せ方。ヒマリは漫画コマのファミリーから選ぶ（v5）。八咫・字幕固定では、名前のない台詞（defaultLook）とナレーション（narrLook）も1種類にそろえる
+        const spkFixed = st && ((st.speakerLook && st.speakerLook[ln.speaker]) || mangaLines.get(li));
+        const spkLook = !ov.layout && st ? (ln.look || mangaLines.get(li) || (st.speakerLook && st.speakerLook[ln.speaker]) || (ln.narr ? st.narrLook : st.defaultLook) || null) : null;
+        const spkKey = spkLook && !ln.look ? (spkFixed ? (ln.speaker === 'ヒマリ' ? ln.speaker + ':' + spkLook : ln.speaker) : (ln.narr ? '＿ナレーション' : '＿台詞')) : null;   // 独自演出の行はそろえる対象から外す
         if (spkLook && J.LAYOUTS[spkLook]) layout = spkLook;
         let enter = ov.enter && J.ENTER[ov.enter] ? ov.enter : pickEnter(rng, st, en, layout, dur, history, emph, nn);
         let exit = ov.exit && J.EXIT[ov.exit] ? ov.exit : pickExit(rng, st, en, layout, dur, k === units.length - 1, history);
@@ -4150,7 +4176,7 @@ J.plan = (project, audio) => {
         let sch = schemeIdx;
         if ((!U || isLocalReroll) && nSchemes > 1 && k > 0 && rng.chance(0.12 * fx.bgSwitch)) sch = (schemeIdx + 1) % nSchemes;
         let LD = J.LAYOUTS[layout];
-        let params = LD.plan(spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
+        let params = LD.plan(LD.mangaFamily ? J.rng(J.h(lineSeed, k, 902)) : spkKey ? J.rng([...(spkKey + layout)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7)) : rng, { text: txt, n: nn, W: LW, H: LH, dur, emph: ln.emph, ruby: ln.ruby }, ln.narr && J.narrStyle ? J.narrStyle(st) : st);
         let decor = Array.isArray(ov.decor) ? ov.decor.filter(id => J.DECOR[id]).map(id => decorParams(rng, id)) : pickDecor(rng, st, en, fx, layout, history);
         let treat = ov.treat && J.TREAT[ov.treat] ? ov.treat : pickTreat(rng, st, en, fx, LD, emph, history);
         if (UU) { decor = UU.decor(li, decor, { layout, kime, rng }); treat = UU.treat(li, treat, { kime, rng, LD }); }
@@ -4364,6 +4390,19 @@ J.plan = (project, audio) => {
     if (c.layout === 'interlude') { c.params = Object.assign({}, c.params, { showTitle: false }); return; }   // no lyric: the whole frame
     c.zone = zoneOf(c.line);
   });
+  if (st.cleanFrame) {
+    for (const c of plan.cuts) {
+      for (const part of [c, c.companion].filter(Boolean)) {
+        part.decor = []; part.bg = 'none'; part.bgP = {};
+        if (/^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(part.layout)) {
+          part.treat = 'none'; part.treatP = {}; part.cam = 'push'; part.camP = {};
+          part.hold = 'still'; part.enter = 'cut'; part.inDur = 0.12;
+          part.exit = 'cut'; part.outDur = 0; part.trans = null; part.morph = null;
+        }
+      }
+    }
+    plan.events = plan.events.filter(e => !plan.cuts.some(c => /^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(c.layout) && e.t < c.end && e.t + e.dur > c.start));
+  }
   plan.events.sort((a, b) => a.t - b.t);
   plan.energy = audio && audio.energy ? audio.energy : null;
   plan.energyRate = audio && audio.energyRate ? audio.energyRate : 0;
@@ -4612,7 +4651,7 @@ function pickLayout(rng, st, en, n, dur, history, emph, recap, portrait) {
   const cands = [];
   for (const k of J.LAYOUT_ORDER) {
     const L = J.LAYOUTS[k];
-    if (!en.layout[k] || !L.fits(n)) continue;
+    if (!en.layout[k] || L.yataOnly || !L.fits(n)) continue;
     let w = wkey(st.bias.layout, k, L.w ?? 1) * novelty(history, 'layout', k);
     if (portrait) w *= L.portrait != null ? L.portrait : wkey(PORTRAIT_W, k, 1);
     if (emph && L.emph) w *= L.emph;
@@ -4677,7 +4716,7 @@ function decorParams(rng, k) {
   return { id: k, seed: rng.int(1, 1e9), n: rng.int(1, 3) + (k === 'shapes' ? 3 : 0) + (k === 'sparks' ? 4 : 0), right: rng.chance(0.5), low: rng.chance(0.5), accent: rng.chance(0.4), corner: rng.chance(0.5), big: rng.chance(0.4), mode: rng.pick(['count', 'index']), from: rng.int(0, 20), to: rng.int(30, 999), v: rng.int(0, 5), r: rng() };
 }
 function pickDecor(rng, st, en, fx, layout, history = []) {
-  if (st && st.plain) return [];   // 八咫・字幕固定: 飾り・質感・背景の模様・画面効果を出さない
+  if (st && (st.plain || st.cleanFrame)) return [];   // 八咫・字幕固定（plain）と八咫 v5（cleanFrame）: 飾りを出さない
   const count = Math.round(fx.decor * 2.8 * rng.range(0.45, 1.15));
   const recent = new Set(history.slice(-2).flatMap(h => h.decor || []));
   const LD = J.LAYOUTS[layout] || {};
@@ -5092,7 +5131,7 @@ class Renderer {
       { pass: 'A', lag: 0.8 / 24, off: [3.2 * chroma * u, 1.9 * chroma * u] },
       { pass: 'main', lag: 0, off: [0, 0] },
     ];
-    const ghostOn = (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
+    const ghostOn = !(st.cleanFrame && mainCut && /^(?:yata(?:Card|Manga|Return)|mangaPanel)/.test(mainCut.layout)) && (fx.chroma ?? 0.7) > 0.02 && (st.ghost ?? 1) > 0.02 && !opt.noGhost;
     // モーフ (統一感): during the first moments of a morph cut its lyric is drawn by drawMorph (glyphs glide / melt)
     const MC = !opt.noTrans && !opt.glyphLog && mainCut && mainCut.morph && mainCut.index > 0 ? mainCut : null;
     const mPrev = MC ? plan.cuts[MC.index - 1] : null, mlt = MC ? tq - MC.start : 0;
@@ -5467,7 +5506,7 @@ class Renderer {
       if (guard) guard.end();
     }
     // bloom
-    const glow = (st.glow || 0.6) * 0.5 * (fx.texture ?? 0.6);
+    const glow = (st.glow ?? 0.6) * 0.5 * (fx.texture ?? 0.6);
     if (!opt.fast && allowFilter && glow > 0.05 && !opt.transparent) {
       const sw = Math.round(cw / 4), sh = Math.round(ch / 4);
       const Sm = this.ensure(this.small, sw, sh), sx = Sm.getContext('2d');
@@ -22876,7 +22915,7 @@ reg('panels', {
   name: 'コマ割り', tags: ['pop', 'graphic', 'emotional'], w: 0.9, emph: 1.4, enterBias: { pop: 1.4, zoom: 1.3, slice: 1.2 }, fits: n => n >= 2 && n <= 18, busy: true, treat: 'safe',
   plan: (rng, cut, st) => { const k = cut.n >= 6 ? 3 : 2; return { chunks: splitK(cut.text, k, 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), acc: rng.int(0, 2), fx: rng.pick(['focus', 'tone', 'focus', 'none']), slant: rng.range(5, 11), widths: [rng.range(0.8, 1.25), rng.range(0.8, 1.25), rng.range(0.8, 1.25)] }; },
   render(env) {
-    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = p.axis === 'rows' ? true : p.axis === 'cols' ? false : isPort(env);
     const ltr = !port && J.isLatinText && J.isLatinText(env.cut.text);   // Latin lyrics read left → right
     let ch = p.chunks && p.chunks.length ? p.chunks : splitK(env.cut.text, 2, 2);
     const k = ch.length;
@@ -22902,7 +22941,7 @@ reg('panels', {
     const stag = Math.max(0.01, env.cut.stagger || 0.04);
     let bb = null;
     polys.forEach((poly, i) => {
-      const d = 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / 0.3));
+      const d = p.mangaFamily ? Math.min(0.06, env.cut.dur * 0.06) + i * Math.min(0.16, env.cut.dur * 0.12) : 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / (p.mangaFamily ? Math.min(0.3, Math.max(0.04, env.cut.dur * 0.22)) : 0.3)));
       if (e <= 0) return;
       // wipe along the reading direction
       let rev = poly;
@@ -22919,7 +22958,7 @@ reg('panels', {
       const c0 = vert ? strip(ch[i]) : ch[i], cn = J.glyphCount(c0);
       let txt = c0, size = J.fitSize(c0, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 });
       if (cn >= 4) { const t2 = brk(c0, Math.ceil(cn / 2)), s2 = J.fitSize(t2, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 }); if (s2 > size * 1.15) { txt = t2; size = s2; } }
-      size = Math.min(size, u * 0.24);
+      size = Math.min(size, u * (p.mangaFamily && k === 1 ? 0.33 : 0.24));
       if (accent) env.poly(rev, sc.ink, out, false);
       if (env.pass === 'main' && out > 0) {
         ctx.save(); pathOf(ctx, rev); ctx.clip();
@@ -22945,6 +22984,58 @@ reg('panels', {
     return bb || box(m, m, W - m, H - m);
   },
 });
+
+
+/* 漫画コマファミリー: 元の panels の描画（斜め枠・白黒反転・縦書き・トーン・集中線）を共有する。
+   意味の境界が足りなければコマ数を減らし、文字を機械的に分割しない。 */
+function mangaChunks(text, count, punch) {
+  const t = String(text || '').trim();
+  if (count <= 1 || !t) return [t];
+  const chars = [...t], n = chars.length;
+  const pause = [];
+  for (let i = 1; i < n; i++) {
+    if (/[、。！？!?‼…]/.test(chars[i - 1]) && !isBad(chars[i])) pause.push(i);
+  }
+  if (punch && pause.length && pause[0] <= Math.max(4, n * 0.4))
+    return [chars.slice(0, pause[0]).join('').trim(), chars.slice(pause[0]).join('').trim()];
+  const bounds = new Set(pause);
+  for (const i of segBounds(t)) if (i > 0 && i < n && !isBad(chars[i]) && !(J.isOpenPunct && J.isOpenPunct(chars[i-1]))) bounds.add(i);
+  // Preserve existing whitespace and avoid forcing a boundary inside a word.
+  const cuts = [], available = [...bounds].sort((a,b) => a-b);
+  for (let j=1; j<count; j++) {
+    const low = cuts.length ? cuts[cuts.length-1] : 0;
+    const possible = available.filter(i => i > low && i < n);
+    if (!possible.length) break;
+    const target = n*j/count;
+    const best = possible.reduce((a,b) => Math.abs(b-target) - (pause.includes(b)?2:0) < Math.abs(a-target) - (pause.includes(a)?2:0) ? b : a);
+    cuts.push(best);
+  }
+  let last = 0;
+  return [...cuts,n].map(i => { const s=chars.slice(last,i).join('').trim(); last=i; return s; }).filter(Boolean);
+}
+const mangaDefs = [
+  ['mangaPanelSingle','漫画コマ・1コマ',1,'auto','none'],
+  ['mangaPanelLR','漫画コマ・左右2コマ',2,'cols','tone'],
+  ['mangaPanelTB','漫画コマ・上下2コマ',2,'rows','tone'],
+  ['mangaPanelTriple','漫画コマ・3コマ',3,'auto','tone'],
+  ['mangaPanelBurst','漫画コマ・集中線',1,'auto','focus'],
+  ['mangaPanelPunch','漫画コマ・オチ',2,'auto','focus'],
+];
+const mangaBase = J.LAYOUTS.panels;
+for (const [id,name,count,axis,fx] of mangaDefs) {
+  reg(id, Object.assign({}, mangaBase, {
+    name, w: 0, yataOnly: true, mangaFamily: true, fits: n=>n>=1, treat:false,
+    plan(rng, cut, st) {
+      const chunks = mangaChunks(cut.text, count, id === 'mangaPanelPunch');
+      const k = chunks.length;
+      const widths = Array.from({length:k},()=>rng.range(0.8,1.25));
+      if (id === 'mangaPanelPunch' && k > 1) { widths[0]=0.65; widths[k-1]=1.55; }
+      const acc = id === 'mangaPanelPunch' ? k-1 : rng.int(0,k-1);
+      const font = rng.pick(fontsOf(st,['display']));
+      return { chunks,font,acc,fx,axis,widths,slant:rng.range(5,11),mangaFamily:true };
+    },
+  }));
+}
 
 /* ======================================================================
    22  filmstrip — フィルム
@@ -35353,10 +35444,10 @@ reg('yataCard', {
     const { W, H, sc } = env, cut = env.cut, Pm = env.cut.params;
     const txt = String(cut.text).trim().split(/\s+/).join('\n');
     const ruby = cut.ruby || null;
-    const o = { track: 0.12, lead: ruby ? 2.0 : 1.6 };
-    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.8, H * 0.5, o), H * 0.12);
+    const o = { track: 0.06, lead: ruby ? 2.0 : 1.5 };
+    const size = Math.min(J.fitSize(txt, Pm.font, W * 0.84, H * 0.62, o), H * 0.17);
     const it = Object.assign({ text: txt, font: Pm.font, size, x: W / 2, y: H / 2, color: sc.fg }, o);
-    const bb = J.mainDraw(env, it);
+    const bb = J.mainDraw(env, Object.assign(it, { ghost: false }));
     if (ruby) {
       const gl = glyphPts(it), chars = gl.map(g => g.ch).join('');
       const a0 = inE(env, 0.45, 0.15) * outK(env);
@@ -35417,6 +35508,58 @@ reg('yataSerious', {
     return bb;
   },
 });
+
+
+/* 八咫 v5: manga variations. No metadata, duplicate dialogue or flashing. */
+const yataManga = (id, name, mode) => reg(id, {
+  name, tags: ['pop', 'graphic'], ae: 'pop', w: 0, yataOnly: true, fits: () => true, treat: false,
+  plan(rng, cut, st) { return { font: fontsOf(st, ['display'])[0] }; },
+  render(env) {
+    const {W,H,sc,cut} = env;
+    const font = cut.params.font, t = String(cut.text || '').trim();
+    const a = inE(env, 0.22) * outK(env), lw = Math.max(2, H * 0.004);
+    const draw = (text,x,y,w,h,scale=1,delay=0) => {
+      if (!text) return null;
+      const mt = mainLines(text,w,h,12,6), o = {track:0.025,lead:1.15};
+      const size = Math.min(J.fitSize(mt,font,w*0.86,h*0.75,o),h*0.52)*scale;
+      return env.draw(Object.assign({text:mt,font,size,x,y,color:sc.fg,alpha:inE(env,0.24,delay)*outK(env),ghost:false},o));
+    };
+    const frame = (x,y,w,h) => env.line([[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]],sc.sub,lw,a*0.8,false);
+    const ch = [...t], split = ch.findIndex(c=>/[、！？!?っ]/.test(c));
+    const at = split >= 2 && split < ch.length-2 ? split+1 : Math.max(1,Math.ceil(ch.length*0.42));
+    const first=ch.slice(0,at).join(''), second=ch.slice(at).join('');
+    if (mode === 'burst') {
+      for(let i=0;i<30;i++) {
+        const r=i*Math.PI*2/30;
+        env.line([[W/2+Math.cos(r)*W*0.37,H/2+Math.sin(r)*H*0.34],[W/2+Math.cos(r)*W*0.64,H/2+Math.sin(r)*H*0.63]],sc.sub,lw,a*0.6,false);
+      }
+      draw(t,W/2,H/2,W*0.83,H*0.72);
+    } else if (mode === 'split' && second) {
+      frame(W*.07,H*.15,W*.34,H*.70); frame(W*.43,H*.15,W*.50,H*.70);
+      draw(first,W*.24,H*.50,W*.34,H*.60,1); draw(second,W*.68,H*.50,W*.50,H*.70,1,0.14);
+    } else if (mode === 'bands' && second) {
+      env.line([[W*.07,H*.12],[W*.93,H*.12],[W*.93,H*.43],[W*.07,H*.53],[W*.07,H*.12]],sc.sub,lw,a,false);
+      env.line([[W*.07,H*.57],[W*.93,H*.47],[W*.93,H*.88],[W*.07,H*.88],[W*.07,H*.57]],sc.sub,lw,a,false);
+      draw(first,W*.50,H*.30,W*.84,H*.30); draw(second,W*.50,H*.71,W*.84,H*.32,1,0.12);
+    } else if (mode === 'punch' && second) {
+      draw(first,W*.30,H*.24,W*.48,H*.28,0.8);
+      const p=[[W*.08,H*.54],[W*.12,H*.40],[W*.32,H*.43],[W*.39,H*.32],[W*.51,H*.41],[W*.72,H*.34],[W*.80,H*.43],[W*.92,H*.44],[W*.88,H*.64],[W*.94,H*.78],[W*.69,H*.80],[W*.57,H*.89],[W*.43,H*.80],[W*.20,H*.87],[W*.16,H*.73],[W*.08,H*.54]];
+      env.line(p,sc.sub,lw,a,false); draw(second,W*.50,H*.61,W*.73,H*.36,1,0.18);
+    } else if (mode === 'return') {
+      draw(t,W*.50,H*.47,W*.87,H*.45);
+      const k=inE(env,0.5,0.10);
+      env.line([[W*.22,H*.68],[W*(.22+.56*k),H*.64]],sc.accent,lw*2,a,false);
+    } else {
+      frame(W*.12,H*.18,W*.76,H*.64); draw(t,W/2,H/2,W*.76,H*.58);
+    }
+    return bbRect(W*.07,H*.12,W*.93,H*.89);
+  }
+});
+yataManga('yataMangaBurst','八咫マンガ・集中線','burst');
+yataManga('yataMangaSplit','八咫マンガ・大小コマ','split');
+yataManga('yataMangaBands','八咫マンガ・斜めコマ','bands');
+yataManga('yataMangaPunch','八咫マンガ・オチ','punch');
+yataManga('yataReturn','八咫・通常業務','return');
 
 })();
 
